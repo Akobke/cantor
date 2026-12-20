@@ -9,6 +9,8 @@
 | DAW | Manual checklist below | — |
 | Editor interaction | Mouse/key events on the real editor; PNGs with `CANTOR_UI_SNAPSHOTS=<dir>` (and `CANTOR_UI_VOCAL=<file>`) | `tests/EditorUiTests.cpp` |
 
+CI: `.github/workflows/build.yml` builds and tests on macOS (universal) and Windows on every push to `main`; the plugins are attached to each run.
+
 Run: `cmake --build build && ctest --test-dir build -j8 --output-on-failure` (~30 s; the integration
 suite is split into sixteen shards, each with a private takes folder: tests never touch the user's takes). AU check: `auval -v aufx Cnt1 Hapy`.
 

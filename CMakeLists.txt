@@ -11,6 +11,12 @@ if (APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 
 option(CANTOR_BUILD_PLUGIN "Build the JUCE plugin and CLI (fetches JUCE)" ON)
+option(CANTOR_COPY_PLUGIN "Install the plugin into the user's plugin folders after each build" ON)
+
+if (MSVC)
+    add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
+    add_compile_options(/utf-8)
+endif()
 
 # ---- core: dependency-free DSP + model -------------------------------------
 add_library(cantor_core STATIC
@@ -21,7 +27,7 @@ add_library(cantor_core STATIC
     core/src/PitchCurve.cpp
     core/src/Resynth.cpp)
 target_include_directories(cantor_core PUBLIC core/include)
-target_compile_options(cantor_core PRIVATE -Wall -Wextra)
+target_compile_options(cantor_core PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall -Wextra>)
 set_target_properties(cantor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- tests ------------------------------------------------------------------
@@ -65,7 +71,7 @@ juce_add_plugin(Cantor
     NEEDS_MIDI_INPUT          FALSE
     NEEDS_MIDI_OUTPUT         FALSE
     IS_MIDI_EFFECT            FALSE
-    COPY_PLUGIN_AFTER_BUILD   TRUE)
+    COPY_PLUGIN_AFTER_BUILD   ${CANTOR_COPY_PLUGIN})
 
 juce_generate_juce_header(Cantor)
 
