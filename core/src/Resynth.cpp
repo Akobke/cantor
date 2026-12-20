@@ -194,11 +194,18 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
             const bool runStart = k == 0 || ! inRange ((double) (m[k] - m[k - 1]));
             if (! wasVoiced || ((runStart || steppedOffMarks) && (double) m[k] != u))
             {
-                // Only ever move forward past the previous grain.
-                if (! grains.empty() && (double) m[k] <= grains.back().out && k + 1 < m.size())
-                    ++k;
-                if (grains.empty() || (double) m[k] > grains.back().out)
+                // Only ever move forward past the previous grain, and only to a mark close to
+                // the current position: jumping to a distant run would skip (silence) the
+                // unvoiced audio in between.
+                size_t target = k;
+                if (! grains.empty() && (double) m[target] <= grains.back().out && target + 1 < m.size())
+                    ++target;
+                const bool ahead = grains.empty() || (double) m[target] > grains.back().out;
+                if (ahead && std::abs ((double) m[target] - u) <= 0.75 * expected)
+                {
+                    k = target;
                     u = (double) m[k]; // identity map: output == source time
+                }
             }
             const double next = k + 1 < m.size() ? spacingAt (k, k + 1) : expected;
             const double prev = k > 0 ? spacingAt (k - 1, k) : expected;

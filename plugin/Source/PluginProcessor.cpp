@@ -113,17 +113,30 @@ void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
                 capturing.store (false);
                 captureEnded.store (true);
             }
-            else if (numSamples <= monoScratch.getNumSamples() && numInputs > 0)
+            else if (numInputs > 0)
             {
+                // Hosts may send blocks larger than announced: capture in scratch-sized chunks.
                 auto* mono = monoScratch.getWritePointer (0);
-                juce::FloatVectorOperations::copy (mono, buffer.getReadPointer (0), numSamples);
-                for (int ch = 1; ch < numInputs; ++ch)
-                    juce::FloatVectorOperations::add (mono, buffer.getReadPointer (ch), numSamples);
-                if (numInputs > 1)
-                    juce::FloatVectorOperations::multiply (mono, 1.0f / (float) numInputs, numSamples);
+                const int chunkSize = std::max (1, monoScratch.getNumSamples());
+                for (int start = 0; start < numSamples; start += chunkSize)
+                {
+                    const int n = std::min (chunkSize, numSamples - start);
+                    juce::FloatVectorOperations::copy (mono, buffer.getReadPointer (0, start), n);
+                    for (int ch = 1; ch < numInputs; ++ch)
+                        juce::FloatVectorOperations::add (mono, buffer.getReadPointer (ch, start), n);
+                    if (numInputs > 1)
+                        juce::FloatVectorOperations::multiply (mono, 1.0f / (float) numInputs, n);
 
-                if (! engine.pushCapture (mono, numSamples))
-                    captureOverflow.store (true);
+                    if (! engine.pushCapture (mono, n))
+                    {
+                        // Lost audio would shift everything after it on the timeline: end the take.
+                        captureOverflow.store (true);
+                        transferArmed.store (false);
+                        capturing.store (false);
+                        captureEnded.store (true);
+                        break;
+                    }
+                }
                 expectedCapturePosition += numSamples;
             }
         }
@@ -261,6 +274,9 @@ bool CantorAudioProcessor::redo()
 
 void CantorAudioProcessor::setTransferArmed (bool armed)
 {
+    if (armed == transferArmed.load())
+        return;
+
     if (armed)
     {
         captureOverflow.store (false);
@@ -317,7 +333,8 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     if (! file.existsAsFile())
         return;
 
-    engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false);
+    engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false,
+                     (double) state.getProperty ("sampleRate", 0.0));
 }
 
 juce::AudioProcessorEditor* CantorAudioProcessor::createEditor()

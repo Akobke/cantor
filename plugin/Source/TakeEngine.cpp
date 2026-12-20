@@ -2,7 +2,7 @@
 
 namespace
 {
-    constexpr double captureRingSeconds = 4.0;
+    constexpr double captureRingSeconds = 30.0; // the worker cannot drain while rendering a long take
     constexpr int workerIntervalMs = 15;
     constexpr int renderCoalesceMs = 30;
 
@@ -27,13 +27,23 @@ namespace
         return mono;
     }
 
+    cantor::NoteList scaleNotes (cantor::NoteList notes, double ratio)
+    {
+        for (auto& n : notes)
+        {
+            n.start = (int64_t) std::llround ((double) n.start * ratio);
+            n.end = (int64_t) std::llround ((double) n.end * ratio);
+        }
+        return notes;
+    }
+
     std::vector<float> resample (const std::vector<float>& in, double fromRate, double toRate)
     {
         if (in.empty() || std::abs (fromRate - toRate) < 1e-6)
             return in;
 
         const double ratio = fromRate / toRate;
-        std::vector<float> out ((size_t) ((double) in.size() / ratio));
+        std::vector<float> out ((size_t) std::llround ((double) in.size() / ratio));
         juce::WindowedSincInterpolator interpolator;
         interpolator.process (ratio, in.data(), out.data(), (int) out.size(), (int) in.size(), 0);
         return out;
@@ -77,15 +87,25 @@ juce::File TakeEngine::takesFolder()
 
 void TakeEngine::prepare (double newSampleRate)
 {
-    // Only resize while not capturing; the audio thread is stopped during prepareToPlay.
-    sampleRate = newSampleRate;
-    const int size = (int) (captureRingSeconds * sampleRate);
-    if ((int) captureRing.size() != size)
+    // The audio thread is stopped during prepareToPlay, so the ring can be resized here.
+    const bool changed = std::abs (sampleRate.exchange (newSampleRate) - newSampleRate) > 1e-6;
     {
-        captureRing.assign ((size_t) size, 0.0f);
-        captureFifo.setTotalSize (size);
+        std::lock_guard<std::mutex> l (captureLock);
+        const int size = (int) (captureRingSeconds * newSampleRate);
+        if ((int) captureRing.size() != size)
+        {
+            captureRing.assign ((size_t) size, 0.0f);
+            captureFifo.setTotalSize (size);
+        }
+        captureFifo.reset();
     }
-    captureFifo.reset();
+
+    if (changed)
+    {
+        std::lock_guard<std::mutex> l (jobLock);
+        pending.conform = true;
+        notify();
+    }
 }
 
 bool TakeEngine::pushCapture (const float* mono, int numSamples) noexcept
@@ -133,10 +153,12 @@ void TakeEngine::finishCapture (int64_t timelineStart)
     notify();
 }
 
-void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist)
+void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
+                           double notesSampleRate)
 {
     std::lock_guard<std::mutex> l (jobLock);
     pending.loadFile = file;
+    pending.loadNotesRate = notesSampleRate;
     pending.loadTimelineStart = timelineStart;
     pending.loadNotes = std::move (notes);
     pending.loadPersist = persist;
@@ -186,6 +208,10 @@ void TakeEngine::run()
             pending = {};
         }
 
+        // A render requested alongside a new take refers to the previous take's notes.
+        if (job.finishCaptureAt || job.loadFile)
+            job.render.reset();
+
         if (job.finishCaptureAt)
         {
             drainCapture();
@@ -194,7 +220,7 @@ void TakeEngine::run()
             if (! audio.empty())
             {
                 auto file = takesFolder().getChildFile (juce::Uuid().toString() + ".wav");
-                setSource (std::move (audio), sampleRate, *job.finishCaptureAt, file, std::nullopt, true);
+                setSource (std::move (audio), sampleRate.load(), *job.finishCaptureAt, file, std::nullopt, true);
             }
             else
             {
@@ -213,14 +239,25 @@ void TakeEngine::run()
             }
             else
             {
-                // Takes are kept at the processing rate so playback needs no conversion.
-                if (std::abs (fileRate - sampleRate) > 1e-6)
-                    audio = resample (audio, fileRate, sampleRate);
+                // Takes are kept at the processing rate so playback needs no conversion. Restored
+                // notes and timeline position are in the rate they were saved at.
+                const double rate = sampleRate.load();
+                if (std::abs (fileRate - rate) > 1e-6)
+                    audio = resample (audio, fileRate, rate);
+
+                const double notesRate = job.loadNotesRate > 0.0 ? job.loadNotesRate : rate;
+                const double ratio = rate / notesRate;
+                if (job.loadNotes)
+                    job.loadNotes = scaleNotes (std::move (*job.loadNotes), ratio);
 
                 auto file = job.loadPersist ? takesFolder().getChildFile (juce::Uuid().toString() + ".wav") : *job.loadFile;
-                setSource (std::move (audio), sampleRate, job.loadTimelineStart, file, std::move (job.loadNotes), job.loadPersist);
+                setSource (std::move (audio), rate, (int64_t) std::llround ((double) job.loadTimelineStart * ratio), file,
+                           std::move (job.loadNotes), job.loadPersist);
             }
         }
+
+        if (job.conform && ! job.loadFile && ! job.finishCaptureAt)
+            conformToRate();
 
         if (job.render && take != nullptr)
         {
@@ -239,8 +276,26 @@ void TakeEngine::run()
     }
 }
 
+void TakeEngine::conformToRate()
+{
+    const double rate = sampleRate.load();
+    if (take == nullptr || std::abs (take->sampleRate - rate) < 1e-6)
+        return;
+
+    // Convert from the original file where possible to avoid resampling twice.
+    double fileRate = 0.0;
+    auto audio = take->file.existsAsFile() ? readMono (take->file, fileRate) : std::vector<float> {};
+    audio = audio.empty() ? resample (take->audio, take->sampleRate, rate) : resample (audio, fileRate, rate);
+
+    const double ratio = rate / take->sampleRate;
+    setSource (std::move (audio), rate,
+               (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
+               scaleNotes (lastNotes, ratio), false);
+}
+
 void TakeEngine::drainCapture()
 {
+    std::lock_guard<std::mutex> l (captureLock);
     const int ready = captureFifo.getNumReady();
     if (ready <= 0)
         return;
@@ -284,6 +339,7 @@ void TakeEngine::renderNow (const cantor::NoteList& notes)
 
     busy.store (true);
     setStatus ("Rendering...");
+    lastNotes = notes;
 
     auto rendered = std::make_unique<RenderedTake>();
     rendered->timelineStart = take->timelineStart;

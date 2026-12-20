@@ -35,7 +35,8 @@ public:
     TakeEngine();
     ~TakeEngine() override;
 
-    /** Message thread, before playback starts. */
+    /** Message thread, before playback starts. If the rate changed, the take (audio,
+        timeline position and notes) is converted on the worker and re-published. */
     void prepare (double sampleRate);
 
     // ---- audio thread --------------------------------------------------------
@@ -50,7 +51,8 @@ public:
     void finishCapture (int64_t timelineStart);
     /** Reads an audio file on the worker. With `notes` the edit list is restored instead of
         re-segmented (project reload). `persist` saves a copy into the takes folder. */
-    void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist);
+    void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
+                   double notesSampleRate = 0.0);
     void requestRender (const cantor::NoteList& notes);
 
     struct Result
@@ -70,14 +72,17 @@ private:
     void drainCapture();
     void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
                     std::optional<cantor::NoteList> notes, bool persist);
+    void conformToRate();
     void renderNow (const cantor::NoteList& notes);
     void publish (std::unique_ptr<RenderedTake> take);
     void collectRetired();
     void setStatus (const juce::String& s);
 
-    double sampleRate = 44100.0;
+    std::atomic<double> sampleRate { 44100.0 };
 
-    // Capture ring (audio thread writes, worker reads).
+    // Capture ring (audio thread writes, worker reads). captureLock guards resizing against
+    // draining; both happen off the audio thread.
+    std::mutex captureLock;
     juce::AbstractFifo captureFifo { 1 };
     std::vector<float> captureRing;
     std::vector<float> captureBuffer; // worker only
@@ -91,6 +96,8 @@ private:
         int64_t loadTimelineStart = 0;
         std::optional<cantor::NoteList> loadNotes;
         bool loadPersist = false;
+        double loadNotesRate = 0.0;
+        bool conform = false;
         std::optional<cantor::NoteList> render;
     };
     std::mutex jobLock;
@@ -103,6 +110,7 @@ private:
     std::atomic<bool> busy { false };
 
     std::shared_ptr<const TakeData> take; // worker only
+    cantor::NoteList lastNotes;           // worker only: notes of the latest render
 
     // Publication of rendered audio to the audio thread.
     std::atomic<RenderedTake*> published { nullptr };

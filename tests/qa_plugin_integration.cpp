@@ -1,0 +1,533 @@
+// QA: headless integration test of CantorAudioProcessor (transfer -> analyse -> render ->
+// playback, edit/undo/redo, state round trip) driven by a fake AudioPlayHead.
+// Built as a JUCE console app from the plugin sources (see CMakeLists.txt, qa section).
+//
+//   qa_plugin_integration            run everything
+//   qa_plugin_integration <substr>   run matching tests
+
+#include <JuceHeader.h>
+
+#include "PluginProcessor.h"
+#include "cantor/PitchDetector.h"
+
+#include "Signals.h"
+#include "TestHarness.h"
+
+#include <atomic>
+#include <cstdlib>
+#include <new>
+
+// ---- allocation probe for the audio thread ---------------------------------------------
+namespace
+{
+    thread_local bool inAudioCallback = false;
+    std::atomic<int> audioThreadAllocations { 0 };
+}
+
+void* operator new (std::size_t n)
+{
+    if (inAudioCallback)
+        audioThreadAllocations.fetch_add (1);
+    if (void* p = std::malloc (n ? n : 1))
+        return p;
+    throw std::bad_alloc();
+}
+void* operator new[] (std::size_t n) { return operator new (n); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
+
+namespace
+{
+using Proc = CantorAudioProcessor;
+
+struct FakeHead : juce::AudioPlayHead
+{
+    bool playing = false;
+    juce::int64 pos = 0;
+
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setIsPlaying (playing);
+        info.setTimeInSamples (pos);
+        return info;
+    }
+};
+
+struct BlockGen
+{
+    std::vector<int> sizes;
+    size_t i = 0;
+    int next() { return sizes[i++ % sizes.size()]; }
+};
+
+BlockGen makeGen (const juce::String& kind)
+{
+    if (kind == "32") return { { 32 } };
+    if (kind == "2048") return { { 2048 } };
+    return { { 32, 2048, 37, 511, 1024, 64, 1999, 256, 33, 700, 128, 1500 } };
+}
+
+void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+std::vector<juce::File> createdTakes;
+
+void rememberTake (const Proc& p)
+{
+    if (auto* t = p.getTake())
+        if (t->file.isAChildOf (TakeEngine::takesFolder()))
+            createdTakes.push_back (t->file);
+}
+
+void setup (Proc& p, FakeHead& head, double sr, int channels, int maxBlock)
+{
+    juce::AudioProcessor::BusesLayout layout;
+    const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
+    layout.inputBuses.add (set);
+    layout.outputBuses.add (set);
+    CHECK (p.setBusesLayout (layout));
+    p.setRateAndBufferSizeDetails (sr, maxBlock);
+    p.prepareToPlay (sr, maxBlock);
+    p.setPlayHead (&head);
+}
+
+/** Input function: channel, timeline sample -> sample value. */
+using Input = std::function<float (int, juce::int64)>;
+
+/** Runs the processor over [start, start+len) and returns every output channel. */
+std::vector<std::vector<float>> run (Proc& p, FakeHead& head, juce::int64 start, juce::int64 len, const Input& in,
+                                     BlockGen gen, bool playing = true)
+{
+    const int numCh = p.getTotalNumOutputChannels();
+    std::vector<std::vector<float>> out ((size_t) numCh, std::vector<float> ((size_t) len));
+    juce::MidiBuffer midi;
+    juce::int64 done = 0;
+    while (done < len)
+    {
+        const int n = (int) std::min<juce::int64> (gen.next(), len - done);
+        juce::AudioBuffer<float> buf (numCh, n);
+        for (int ch = 0; ch < numCh; ++ch)
+            for (int i = 0; i < n; ++i)
+                buf.setSample (ch, i, in (ch, start + done + i));
+        head.playing = playing;
+        head.pos = start + done;
+        inAudioCallback = true;
+        p.processBlock (buf, midi);
+        inAudioCallback = false;
+        for (int ch = 0; ch < numCh; ++ch)
+            std::copy (buf.getReadPointer (ch), buf.getReadPointer (ch) + n, out[(size_t) ch].begin() + done);
+        done += n;
+    }
+    return out;
+}
+
+float maxDiff (const std::vector<float>& a, const std::vector<float>& b, size_t offA = 0, size_t offB = 0, size_t n = SIZE_MAX)
+{
+    n = std::min ({ n, a.size() - offA, b.size() - offB });
+    float m = 0.0f;
+    for (size_t i = 0; i < n; ++i)
+        m = std::max (m, std::abs (a[offA + i] - b[offB + i]));
+    return m;
+}
+
+std::vector<float> expectedRender (const TakeData& t, const cantor::NoteList& notes)
+{
+    return cantor::render (t.audio.data(), (int64_t) t.audio.size(), t.analysis.track, t.analysis.marks, notes);
+}
+
+/** Pumps the message loop and replays the take region until playback equals `expected`. */
+bool waitForPlayback (Proc& p, FakeHead& head, juce::int64 t0, const std::vector<float>& expected, int timeoutMs = 15000)
+{
+    const Input silence = [] (int, juce::int64) { return 0.0f; };
+    for (int waited = 0; waited < timeoutMs; waited += 30)
+    {
+        pump (30);
+        const auto out = run (p, head, t0, (juce::int64) expected.size(), silence, makeGen ("2048"));
+        bool ok = true;
+        for (const auto& ch : out)
+            ok = ok && maxDiff (ch, expected) < 1e-6f;
+        if (ok)
+            return true;
+    }
+    return false;
+}
+
+bool waitForTake (Proc& p, int timeoutMs = 15000)
+{
+    for (int waited = 0; waited < timeoutMs && p.getTake() == nullptr; waited += 20)
+        pump (20);
+    return p.getTake() != nullptr;
+}
+
+/** Three-note synthetic vocal with leading/trailing silence. */
+std::vector<float> melody (double sr)
+{
+    return signals::voice (sr, 2.0, [] (double t)
+    {
+        if (t < 0.15 || t > 1.85) return 0.0;
+        const double vib = std::exp2 (0.3 / 12.0 * std::sin (2 * M_PI * 5.5 * t));
+        return (t < 0.65 ? 220.0 : (t < 1.25 ? 261.63 : 196.0)) * vib;
+    });
+}
+
+/** Transfers `src` at timeline position t0 and waits for the take. Returns false on failure. */
+bool transfer (Proc& p, FakeHead& head, const std::vector<float>& src, juce::int64 t0, const juce::String& gen)
+{
+    const auto len = (juce::int64) src.size();
+    const int numCh = p.getTotalNumInputChannels();
+    // Stereo: L/R differ but average to the source.
+    const Input in = [&] (int ch, juce::int64 t)
+    {
+        const auto i = t - t0;
+        const float x = i >= 0 && i < len ? src[(size_t) i] : 0.0f;
+        const float d = numCh > 1 ? 0.05f * (float) std::sin (0.001 * (double) t) : 0.0f;
+        return ch == 0 ? x + d : x - d;
+    };
+
+    p.setTransferArmed (true);
+    run (p, head, t0 - 1000, 1000, in, makeGen (gen), false); // armed, host stopped
+    CHECK (! p.isCapturing());
+
+    const auto out = run (p, head, t0, len, in, makeGen (gen), true);
+    // Input passes through unchanged while recording.
+    float through = 0.0f;
+    for (int ch = 0; ch < numCh; ++ch)
+        for (juce::int64 i = 0; i < len; i += 7)
+            through = std::max (through, std::abs (out[(size_t) ch][(size_t) i] - in (ch, t0 + i)));
+    CHECK_MSG (through == 0.0f, "pass-through during transfer differs by %g", through);
+
+    run (p, head, t0 + len, 256, in, makeGen (gen), false); // host stops
+    return waitForTake (p);
+}
+
+double hzToMidiQA (double hz) { return cantor::hzToMidi (hz); }
+
+double centreOf (const std::vector<float>& audio, double sr, const cantor::Note& n)
+{
+    const auto track = cantor::PitchDetector().analyse (audio.data(), (int64_t) audio.size(), sr);
+    return cantor::measurePitchCentre (track, n.start, n.end).value_or (-100.0);
+}
+
+// ---------------------------------------------------------------------------------------
+void fullWorkflow (double sr, int channels, const juce::String& genKind)
+{
+    const juce::String tag = juce::String (sr, 0) + "Hz/" + juce::String (channels) + "ch/blocks " + genKind;
+    const int maxBlock = 2048;
+    FakeHead head;
+    Proc p;
+    setup (p, head, sr, channels, maxBlock);
+    audioThreadAllocations = 0;
+
+    // BL-003: no take -> pass-through.
+    {
+        const Input noise = [] (int ch, juce::int64 t) { return (float) std::sin (0.37 * (double) t + ch); };
+        const auto out = run (p, head, 0, 5000, noise, makeGen (genKind));
+        float d = 0.0f;
+        for (int ch = 0; ch < channels; ++ch)
+            for (int i = 0; i < 5000; ++i)
+                d = std::max (d, std::abs (out[(size_t) ch][(size_t) i] - noise (ch, i)));
+        CHECK_MSG (d == 0.0f, "%s: no-take pass-through differs by %g", tag.toRawUTF8(), d);
+    }
+
+    const auto src = melody (sr);
+    const auto len = (juce::int64) src.size();
+    const juce::int64 t0 = (juce::int64) (1.37 * sr) + 123;
+
+    if (! transfer (p, head, src, t0, genKind))
+    {
+        CHECK_MSG (false, "%s: no take after transfer (status '%s')", tag.toRawUTF8(), p.getStatus().toRawUTF8());
+        return;
+    }
+    rememberTake (p);
+    const auto& take = *p.getTake();
+    CHECK_MSG (take.timelineStart == t0, "%s: timelineStart %lld want %lld", tag.toRawUTF8(), (long long) take.timelineStart, (long long) t0);
+    CHECK_MSG ((juce::int64) take.audio.size() == len, "%s: take length %zu want %lld", tag.toRawUTF8(), take.audio.size(), (long long) len);
+    CHECK (take.sampleRate == sr);
+    CHECK_MSG (maxDiff (take.audio, src) < 1e-6f, "%s: captured audio differs from input by %g", tag.toRawUTF8(), maxDiff (take.audio, src));
+    CHECK_MSG (p.getNotes().size() == 3, "%s: %zu notes (want 3)", tag.toRawUTF8(), p.getNotes().size());
+
+    // Playback of the unedited render.
+    const auto identity = expectedRender (take, p.getNotes());
+    CHECK_MSG (signals::snrDb (src, identity) > 60.0, "%s: identity SNR %.1f", tag.toRawUTF8(), signals::snrDb (src, identity));
+    CHECK_MSG (waitForPlayback (p, head, t0, identity), "%s: playback never matched identity render", tag.toRawUTF8());
+
+    // Offset + pass-through outside the take, across block boundaries.
+    {
+        const juce::int64 pre = (juce::int64) (0.3 * sr) + 17;
+        const Input marker = [] (int ch, juce::int64 t) { return 0.25f + 0.001f * (float) ((t + ch) % 97); };
+        const auto out = run (p, head, t0 - pre, pre + len + pre, marker, makeGen (genKind));
+        float outside = 0.0f, inside = 0.0f;
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            for (juce::int64 i = 0; i < pre; ++i)
+            {
+                outside = std::max (outside, std::abs (out[(size_t) ch][(size_t) i] - marker (ch, t0 - pre + i)));
+                outside = std::max (outside, std::abs (out[(size_t) ch][(size_t) (pre + len + i)] - marker (ch, t0 + len + i)));
+            }
+            inside = std::max (inside, maxDiff (out[(size_t) ch], identity, (size_t) pre, 0, (size_t) len));
+        }
+        CHECK_MSG (outside == 0.0f, "%s: pass-through outside take differs by %g", tag.toRawUTF8(), outside);
+        CHECK_MSG (inside < 1e-6f, "%s: in-take playback differs from render by %g", tag.toRawUTF8(), inside);
+    }
+
+    // Edit: +3 st on the middle note.
+    const auto before = p.getNotes();
+    const auto target = before.size() >= 2 ? before[1] : before.front();
+    CHECK (p.applyEdit ([&] (cantor::NoteList& notes)
+    {
+        auto* n = cantor::NoteOps::find (notes, target.id);
+        if (n == nullptr) return false;
+        n->pitchShift += 3.0;
+        return true;
+    }));
+    const auto edited = expectedRender (take, p.getNotes());
+    CHECK_MSG (waitForPlayback (p, head, t0, edited), "%s: playback never matched edited render", tag.toRawUTF8());
+    {
+        const auto out = run (p, head, t0, len, [] (int, juce::int64) { return 0.0f; }, makeGen (genKind));
+        const double got = centreOf (out[0], sr, target);
+        const double want = target.originalPitch + 3.0;
+        CHECK_MSG (std::abs (got - want) * 100.0 < 5.0, "%s: edited note re-detected %.3f want %.3f", tag.toRawUTF8(), got, want);
+        CHECK_MSG (signals::snrDb (identity, out[0]) < 10.0, "%s: edit did not change output", tag.toRawUTF8());
+    }
+
+    // Undo / redo.
+    CHECK (p.undo());
+    CHECK (p.getNotes() == before);
+    CHECK_MSG (waitForPlayback (p, head, t0, identity), "%s: undo did not restore playback", tag.toRawUTF8());
+    CHECK (p.redo());
+    CHECK_MSG (waitForPlayback (p, head, t0, edited), "%s: redo did not restore edit", tag.toRawUTF8());
+
+    CHECK_MSG (audioThreadAllocations.load() == 0, "%s: %d allocations inside processBlock", tag.toRawUTF8(), audioThreadAllocations.load());
+
+    // State round trip (host calls prepareToPlay first).
+    juce::MemoryBlock state;
+    p.getStateInformation (state);
+    {
+        FakeHead h2;
+        Proc q;
+        setup (q, h2, sr, channels, maxBlock);
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        CHECK_MSG (waitForTake (q), "%s: restored processor has no take", tag.toRawUTF8());
+        // Exact equality fails by 1 ulp on originalPitch (double -> XML text); see report P3.
+        bool same = q.getNotes().size() == p.getNotes().size();
+        for (size_t i = 0; same && i < q.getNotes().size(); ++i)
+        {
+            auto a = p.getNotes()[i], b = q.getNotes()[i];
+            same = std::abs (a.originalPitch - b.originalPitch) < 1e-9;
+            a.originalPitch = b.originalPitch;
+            same = same && a == b;
+        }
+        CHECK_MSG (same, "%s: restored notes differ", tag.toRawUTF8());
+        CHECK_MSG (waitForPlayback (q, h2, t0, edited), "%s: restored playback differs", tag.toRawUTF8());
+    }
+
+    // State restored before prepareToPlay (what many hosts do on project load).
+    if (channels == 2 && genKind == "var")
+    {
+        FakeHead h3;
+        Proc r;
+        r.setStateInformation (state.getData(), (int) state.getSize());
+        pump (300);
+        setup (r, h3, sr, channels, maxBlock);
+        CHECK_MSG (waitForTake (r), "%s: restore-before-prepare has no take", tag.toRawUTF8());
+        // The take loaded at the default rate is converted asynchronously after prepareToPlay.
+        for (int waited = 0; waited < 15000 && r.getTake() != nullptr && std::abs (r.getTake()->sampleRate - sr) > 1e-6; waited += 20)
+            pump (20);
+        if (auto* t = r.getTake())
+        {
+            CHECK_MSG (t->sampleRate == sr && (juce::int64) t->audio.size() == len,
+                       "%s: restore-before-prepare take is %.0f Hz / %zu samples, host runs %.0f Hz / %lld samples",
+                       tag.toRawUTF8(), t->sampleRate, t->audio.size(), sr, (long long) len);
+        }
+    }
+}
+
+} // namespace
+
+TEST ("integration: transfer/playback/edit/undo/state across rates, layouts, block sizes")
+{
+    for (double sr : { 44100.0, 48000.0, 96000.0 })
+        for (int ch : { 1, 2 })
+            for (const char* g : { "32", "2048", "var" })
+                fullWorkflow (sr, ch, g);
+}
+
+TEST ("integration: state has version with no take")
+{
+    Proc p;
+    juce::MemoryBlock mb;
+    p.getStateInformation (mb);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    CHECK (xml != nullptr && xml->getIntAttribute ("version", -1) == Proc::stateVersion);
+}
+
+TEST ("edge: host loop/jump during transfer ends the take contiguously")
+{
+    const double sr = 44100.0;
+    FakeHead head;
+    Proc p;
+    setup (p, head, sr, 1, 512);
+    const auto src = melody (sr);
+    const Input in = [&] (int, juce::int64 t) { return t >= 0 && t < (juce::int64) src.size() ? src[(size_t) t] : 0.0f; };
+    p.setTransferArmed (true);
+    const BlockGen small { { 32, 512, 100, 333 } };
+    run (p, head, 0, 44100, in, small);
+    run (p, head, 0, 4096, in, small); // loop back to 0
+    CHECK (! p.isTransferArmed());
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    if (auto* t = p.getTake())
+    {
+        CHECK_MSG (t->audio.size() == 44100, "take %zu samples, want 44100", t->audio.size());
+        CHECK (t->timelineStart == 0);
+    }
+}
+
+TEST ("edge: block larger than prepared size during transfer")
+{
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 256);
+    const auto src = melody (44100.0);
+    const Input in = [&] (int, juce::int64 t) { return t >= 0 && t < (juce::int64) src.size() ? src[(size_t) t] : 0.0f; };
+    p.setTransferArmed (true);
+    run (p, head, 0, 44100, in, BlockGen { { 256, 256, 512, 256 } });
+    run (p, head, 44100, 256, in, makeGen ("32"), false);
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    if (auto* t = p.getTake())
+        CHECK_MSG (t->audio.size() == 44100, "one oversized block: take has %zu of 44100 samples", t->audio.size());
+}
+
+TEST ("edge: capture FIFO overflow keeps take aligned or reports it")
+{
+    // Faster-than-real-time feed of 8 s (ring holds 4 s) simulates a stalled worker.
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    const Input in = [] (int, juce::int64 t) { return 0.3f * (float) std::sin (2 * M_PI * 220.0 * (double) t / 44100.0); };
+    p.setTransferArmed (true);
+    run (p, head, 0, 8 * 44100, in, makeGen ("2048"));
+    run (p, head, 8 * 44100, 256, in, makeGen ("32"), false);
+    const bool gotTake = waitForTake (p);
+    rememberTake (p);
+    const auto status = p.getStatus();
+    if (gotTake && p.getTake()->audio.size() != (size_t) (8 * 44100))
+    {
+        CHECK_MSG (status.contains ("overflow"), "audio lost but status '%s'", status.toRawUTF8());
+        CHECK_MSG (false, "overflow: take has %zu of %d samples, later audio is shifted earlier on the timeline",
+                   p.getTake()->audio.size(), 8 * 44100);
+    }
+}
+
+TEST ("edge: silence-only and very short takes")
+{
+    for (juce::int64 len : { (juce::int64) 44100, (juce::int64) 10 })
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 512);
+        p.setTransferArmed (true);
+        run (p, head, 1000, len, [] (int, juce::int64) { return 0.0f; }, makeGen ("var"));
+        run (p, head, 1000 + len, 64, [] (int, juce::int64) { return 0.0f; }, makeGen ("32"), false);
+        CHECK_MSG (waitForTake (p), "len %lld: no take", (long long) len);
+        rememberTake (p);
+        if (p.getTake() != nullptr)
+        {
+            CHECK (p.getNotes().empty());
+            const auto out = run (p, head, 0, 3000, [] (int, juce::int64) { return 0.5f; }, makeGen ("var"));
+            CHECK (out[0][0] == 0.5f); // before the take: pass-through
+        }
+    }
+}
+
+TEST ("edge: empty / unreadable file")
+{
+    auto dir = juce::File::createTempFile ("cantor_qa");
+    dir.createDirectory();
+    auto empty = dir.getChildFile ("empty.wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (empty.createOutputStream().release(), 44100.0, 1, 16, {}, 0));
+    }
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 2, 512);
+    p.loadAudioFile (empty);
+    pump (500);
+    CHECK (p.getTake() == nullptr);
+    CHECK_MSG (p.getStatus().contains ("Could not read"), "status '%s'", p.getStatus().toRawUTF8());
+    p.loadAudioFile (dir.getChildFile ("missing.wav"));
+    pump (300);
+    CHECK (p.getTake() == nullptr);
+    dir.deleteRecursively();
+}
+
+TEST ("BL-045: load a 48 kHz stereo WAV into a 44.1 kHz processor")
+{
+    auto dir = juce::File::createTempFile ("cantor_qa_load");
+    dir.createDirectory();
+    auto file = dir.getChildFile ("melody48k.wav");
+    const auto src = melody (48000.0);
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (file.createOutputStream().release(), 48000.0, 2, 24, {}, 0));
+        const float* chans[] = { src.data(), src.data() };
+        w->writeFromFloatArrays (chans, 2, (int) src.size());
+    }
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 2, 512);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    if (auto* t = p.getTake())
+    {
+        CHECK (t->sampleRate == 44100.0);
+        CHECK_MSG (std::abs ((double) t->audio.size() - 2.0 * 44100.0) < 2.0, "loaded length %zu", t->audio.size());
+        CHECK_MSG (p.getNotes().size() == 3, "%zu notes", p.getNotes().size());
+        if (p.getNotes().size() == 3)
+            CHECK_MSG (std::abs (p.getNotes()[1].originalPitch - hzToMidiQA (261.63)) < 0.1, "pitch %.3f", p.getNotes()[1].originalPitch);
+        CHECK (waitForPlayback (p, head, 0, expectedRender (*t, p.getNotes())));
+    }
+    dir.deleteRecursively();
+}
+
+TEST ("edge: sample-rate change after a take is recorded")
+{
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    const auto src = melody (44100.0);
+    CHECK (transfer (p, head, src, 0, "var"));
+    rememberTake (p);
+    p.prepareToPlay (48000.0, 512);
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    pump (500);
+    if (auto* t = p.getTake())
+        CHECK_MSG (t->sampleRate == 48000.0, "after host rate change to 48 kHz the take is still %.0f Hz and plays %.2f%% off-speed",
+                   t->sampleRate, 100.0 * (48000.0 / t->sampleRate - 1.0));
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI juce;
+    const char* filter = argc > 1 ? argv[1] : nullptr;
+    int run = 0;
+    for (auto& c : cantor_test::registry())
+    {
+        if (filter && ! std::strstr (c.name, filter))
+            continue;
+        const int before = cantor_test::failures();
+        c.fn();
+        std::printf ("%s %s\n", cantor_test::failures() == before ? "[ OK ]" : "[FAIL]", c.name);
+        std::fflush (stdout);
+        ++run;
+    }
+    for (auto& f : createdTakes)
+        f.deleteFile();
+    std::printf ("%d tests, %d failed checks\n", run, cantor_test::failures());
+    return cantor_test::failures() == 0 && run > 0 ? 0 : 1;
+}
