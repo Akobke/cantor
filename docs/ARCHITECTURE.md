@@ -1,0 +1,63 @@
+# Architecture
+
+## Modules
+| Module | Location | Responsibility |
+|---|---|---|
+| Pitch detection | `core/PitchDetector` | Frame-wise f0 (YIN + parabolic interpolation), voicing confidence, RMS. |
+| Note segmentation | `core/NoteSegmenter` | Pitch track → notes (voiced regions split at stable pitch changes). |
+| Pitch marks | `core/PitchMarks` | Pitch-synchronous epochs (one per glottal period) used by resynthesis. |
+| Note model / edits | `core/NoteModel`, `core/EditHistory` | Notes + per-note edit parameters; snapshot undo/redo. |
+| Pitch curve | `core/PitchCurve` | Target f0 per sample = f(original f0, note edits): shift, drift and modulation scaling, transitions. |
+| Resynthesis | `core/Resynth` | TD-PSOLA overlap-add driven by target pitch curve and a time map. Formant-preserving by construction. |
+| Host integration | `plugin/PluginProcessor` | Capture (transfer), playback of rendered take synced to host timeline, state. |
+| Background work | `plugin/TakeEngine` | Analysis + render jobs on a worker thread; publishes immutable rendered buffers. |
+| UI | `plugin/NoteEditor` | Piano roll: pitch curve + note blobs, select/drag/split/merge, zoom/scroll, undo. |
+| Tools | `tools/cantor_cli` | Offline analyse/render of WAV files for QA. |
+
+`core` has no dependency on JUCE. The plugin layer owns threads, files and the GUI.
+
+## Processing pipeline
+```
+source audio (mono, fs) ─► PitchDetector ─► PitchTrack ─► NoteSegmenter ─► Notes
+                               │                                         │ user edits
+                               └────────► PitchMarks                      ▼
+                                               │                     EditModel
+                                               ▼                         │
+              TimeMap (identity until M6) ─► Resynth (TD-PSOLA) ◄── PitchCurve(target f0)
+                                               │
+                                               ▼
+                                         rendered take ─► audio thread playback
+```
+
+### Why TD-PSOLA (see DECISIONS D-003)
+Monophonic voice + accurate pitch marks makes pitch-synchronous overlap-add the simplest
+high-quality method: grains are 2 periods long and centred on epochs, so the spectral
+envelope (formants) is preserved under pitch shift, and time stretching is a change of
+grain *selection* (time map), not a separate algorithm. Per-note, per-sample pitch
+targets are natural. Unvoiced segments (consonants, breaths) are passed through at
+the original rate, preserving transients. Formant *shifting* (M6) is grain resampling.
+
+## Threading model
+- **Audio thread**: in capture mode copies input into a preallocated ring of fixed-size
+  chunks (no allocation); in playback mode reads the published `RenderedTake` at the host's
+  timeline position. Never locks, allocates or does I/O.
+- **Worker thread** (`TakeEngine`): consumes captured chunks into the source buffer, runs
+  analysis, renders on edit (debounced). Publishes a new immutable `RenderedTake` via
+  `std::atomic<RenderedTake*>`; retired takes are freed on the worker after a grace period.
+- **Message thread**: UI and edit model. Edits are applied to the model, then a render job
+  is requested with a copy of the note list.
+
+## DAW integration
+- Sprint 1: *transfer* workflow for any VST3/AU host: arm Transfer, play the region, the
+  plugin records input aligned to host sample position; after stopping it analyses and
+  replaces playback with the rendered take at the same timeline positions. Also file
+  import (drag-drop/Load) for Standalone and testing.
+- Future: ARA2 (`juce_add_plugin(... IS_ARA_EFFECT TRUE)` with JUCE's ARA wrapper). The
+  core is designed so an ARA `AudioSource` maps to a source buffer + analysis, and an ARA
+  `PlaybackRegion` maps to a time range of a rendered take. Ableton Live (installed here)
+  does **not** support ARA, so the transfer workflow remains essential.
+
+## State & persistence
+Plugin state = XML (JUCE ValueTree) with format version, note edits and a reference to the
+captured audio saved as a WAV in `~/Library/Application Support/Cantor/Takes/<uuid>.wav`.
+Analysis is recomputed or cached alongside the WAV.

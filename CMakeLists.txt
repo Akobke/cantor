@@ -1,0 +1,95 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(Cantor VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if (APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
+endif()
+
+option(CANTOR_BUILD_PLUGIN "Build the JUCE plugin and CLI (fetches JUCE)" ON)
+
+# ---- core: dependency-free DSP + model -------------------------------------
+add_library(cantor_core STATIC
+    core/src/FFT.cpp
+    core/src/PitchDetector.cpp
+    core/src/NoteModel.cpp
+    core/src/NoteSegmenter.cpp
+    core/src/PitchCurve.cpp
+    core/src/Resynth.cpp)
+target_include_directories(cantor_core PUBLIC core/include)
+target_compile_options(cantor_core PRIVATE -Wall -Wextra)
+set_target_properties(cantor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# ---- tests ------------------------------------------------------------------
+enable_testing()
+add_executable(cantor_tests
+    tests/TestMain.cpp
+    tests/AnalysisTests.cpp
+    tests/ResynthTests.cpp)
+target_link_libraries(cantor_tests PRIVATE cantor_core)
+target_include_directories(cantor_tests PRIVATE tests)
+add_test(NAME cantor_tests COMMAND cantor_tests)
+
+if (NOT CANTOR_BUILD_PLUGIN)
+    return()
+endif()
+
+# ---- JUCE -------------------------------------------------------------------
+include(FetchContent)
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG        8.0.4
+    GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(JUCE)
+
+set(CANTOR_JUCE_DEFINITIONS
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+# ---- plugin -----------------------------------------------------------------
+juce_add_plugin(Cantor
+    PRODUCT_NAME              "Cantor"
+    COMPANY_NAME              "HappyAccidents"
+    BUNDLE_ID                 "com.happyaccidents.cantor"
+    PLUGIN_MANUFACTURER_CODE  Hapy
+    PLUGIN_CODE               Cnt1
+    FORMATS                   VST3 AU Standalone
+    IS_SYNTH                  FALSE
+    NEEDS_MIDI_INPUT          FALSE
+    NEEDS_MIDI_OUTPUT         FALSE
+    IS_MIDI_EFFECT            FALSE
+    COPY_PLUGIN_AFTER_BUILD   TRUE)
+
+target_sources(Cantor PRIVATE
+    plugin/Source/PluginProcessor.cpp
+    plugin/Source/PluginEditor.cpp
+    plugin/Source/TakeEngine.cpp
+    plugin/Source/NoteEditor.cpp)
+
+target_compile_definitions(Cantor PUBLIC ${CANTOR_JUCE_DEFINITIONS})
+
+target_link_libraries(Cantor PRIVATE
+    cantor_core
+    juce::juce_audio_utils
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_lto_flags
+    juce::juce_recommended_warning_flags)
+
+# ---- CLI for offline QA on real recordings ----------------------------------
+juce_add_console_app(cantor_cli PRODUCT_NAME "cantor_cli")
+target_sources(cantor_cli PRIVATE tools/cantor_cli.cpp)
+target_compile_definitions(cantor_cli PRIVATE ${CANTOR_JUCE_DEFINITIONS})
+target_link_libraries(cantor_cli PRIVATE
+    cantor_core
+    juce::juce_audio_formats
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
