@@ -168,7 +168,6 @@ void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::o
     pending.loadTimelineStart = timelineStart;
     pending.loadNotes = std::move (notes);
     pending.loadPersist = persist;
-    pending.render.reset();
     notify();
 }
 
@@ -227,10 +226,6 @@ void TakeEngine::run()
                 job.render.reset();
             }
         }
-
-        // A render requested alongside a new take refers to the previous take's notes.
-        if (job.finishCaptureAt || job.loadFile)
-            job.render.reset();
 
         if (job.finishCaptureAt)
         {
@@ -310,7 +305,7 @@ void TakeEngine::conformToRate()
     const double ratio = rate / take->sampleRate;
     setSource (std::move (audio), rate,
                (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
-               scaleNotes (lastNotes, ratio), false, ratio);
+               scaleNotes (lastNotes, ratio), false, take->id);
 }
 
 void TakeEngine::drainCapture()
@@ -326,7 +321,7 @@ void TakeEngine::drainCapture()
 }
 
 void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timelineStart, juce::File file,
-                            std::optional<cantor::NoteList> notes, bool persist, double rateRatio)
+                            std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom)
 {
     busy.store (true);
     setStatus ("Analysing...");
@@ -338,6 +333,8 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
     data->sampleRate = rate;
     data->timelineStart = timelineStart;
     data->file = file;
+    if (convertedFrom)
+        data->id = *convertedFrom;
     data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate);
     data->audio = std::move (audio);
 
@@ -346,7 +343,15 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
 
     {
         std::lock_guard<std::mutex> l (resultLock);
-        result = Result { data, finalNotes, rateRatio };
+        bool ownsFile = persist;
+        if (result) // replaced before the processor saw it: nothing else refers to its file
+        {
+            if (result->take->file == file)
+                ownsFile = ownsFile || result->ownsFile;
+            else if (result->ownsFile)
+                result->take->file.deleteFile();
+        }
+        result = Result { data, finalNotes, ownsFile };
     }
 
     renderNow (finalNotes);

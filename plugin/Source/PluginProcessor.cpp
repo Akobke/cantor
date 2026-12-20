@@ -201,20 +201,33 @@ void CantorAudioProcessor::timerCallback()
 
     if (auto result = engine.popResult())
     {
-        take = result->take;
-        notes = std::move (result->notes);
-        gestureStart.reset();
-        if (result->rateRatio > 0.0)
-            history.transform ([ratio = result->rateRatio] (cantor::NoteList& snapshot)
+        if (take != nullptr && take->id == result->take->id)
+        {
+            // The same take at a new sample rate: convert the notes as they are now, including
+            // edits made while the conversion was running.
+            auto convert = [ratio = result->take->sampleRate / take->sampleRate] (cantor::NoteList& list)
             {
-                for (auto& n : snapshot)
+                for (auto& n : list)
                 {
                     n.start = (int64_t) std::llround ((double) n.start * ratio);
                     n.end = (int64_t) std::llround ((double) n.end * ratio);
                 }
-            });
+            };
+            history.transform (convert);
+            convert (notes);
+            if (gestureStart)
+                convert (*gestureStart);
+            take = result->take;
+            if (notes != result->notes)
+                engine.requestRender (notes, take);
+        }
         else
+        {
+            take = result->take;
+            notes = std::move (result->notes);
+            gestureStart.reset();
             history.clear();
+        }
         sendChangeMessage();
     }
 

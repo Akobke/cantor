@@ -9,8 +9,8 @@
 | DAW | Manual checklist below | — |
 | Editor interaction | Mouse/key events on the real editor; PNGs with `CANTOR_UI_SNAPSHOTS=<dir>` (and `CANTOR_UI_VOCAL=<file>`) | `tests/EditorUiTests.cpp` |
 
-Run: `cmake --build build && ctest --test-dir build -j6 --output-on-failure` (~7 s; the integration
-suite is split into four shards). AU check: `auval -v aufx Cnt1 Hapy`.
+Run: `cmake --build build && ctest --test-dir build -j8 --output-on-failure` (~10 s; the integration
+suite is split into eight shards). AU check: `auval -v aufx Cnt1 Hapy`.
 
 ## Synthetic signals (`tests/Signals.h`)
 Additive harmonic "voice" following any f0 curve with a fixed vowel-like spectral envelope

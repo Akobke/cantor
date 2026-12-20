@@ -27,7 +27,8 @@ public:
         double clearPitchLow = 0.8;
         double lowPitchHz = 250.0;
         // Breathy singing is unclear but smooth, while the pitch of breath jitters: a longer note
-        // also counts when 80 % of its frame-to-frame steps are smaller than this.
+        // also counts when 80 % of its frame-to-frame steps stay this close to the average step
+        // around them (the average follows glides and vibrato).
         double smoothStepCents = 13.0;
         double smoothMinSeconds = 0.1;
     };

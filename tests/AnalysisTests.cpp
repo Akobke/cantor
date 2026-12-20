@@ -234,8 +234,9 @@ TEST ("analysis: breath gives no notes, a low soft voice does")
 
     // Breathy singing, 6 dB harmonics to noise.
     for (double hz : { 260.0, 440.0, 700.0 })
+    for (double vibrato : { 0.0, 0.7 })
     {
-        auto v = signals::voice (sr, 1.0, [hz] (double) { return hz; });
+        auto v = signals::voice (sr, 1.0, [=] (double t) { return hz * std::exp2 (vibrato / 12.0 * std::sin (2 * M_PI * 6.0 * t)); });
         const auto noise = signals::noise (sr, 1.0, 0.5f, 7);
         const double g = signals::rms (v, 0, v.size()) / signals::rms (noise, 0, noise.size()) * 0.5;
         for (size_t i = 0; i < v.size(); ++i) v[i] += (float) g * noise[i];

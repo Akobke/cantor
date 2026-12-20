@@ -131,8 +131,15 @@ void NoteSegmenter::rejectUnclear (PitchTrack& track, NoteList& notes) const
             if (! track.isVoiced (i))
                 continue;
             confidence.push_back (track.frames[i].confidence);
-            if (i > a && track.isVoiced (i - 1))
-                steps.push_back (100.0 * std::abs (track.midi (i) - track.midi (i - 1)));
+            constexpr size_t reach = 4; // frames on each side
+            if (i < a + reach + 1 || i + reach >= b)
+                continue;
+            bool voiced = true;
+            for (size_t k = i - reach - 1; k <= i + reach; ++k)
+                voiced = voiced && track.isVoiced (k);
+            if (voiced)
+                steps.push_back (100.0 * std::abs (track.midi (i) - track.midi (i - 1)
+                                                   - (track.midi (i + reach) - track.midi (i - reach - 1)) / (2.0 * reach + 1.0)));
         }
         if (confidence.empty())
             return true;

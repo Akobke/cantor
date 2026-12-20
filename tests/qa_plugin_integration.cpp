@@ -666,6 +666,133 @@ TEST ("qa2: edit during analysis of a new take must not be rendered onto it")
     file.deleteFile();
 }
 
+namespace
+{
+/** Writes `seconds` of repeated melody, transposed by `semitones`, to a temporary WAV. */
+juce::File melodyFile (double seconds, double semitones)
+{
+    const auto m = signals::voice (44100.0, 2.0, [=] (double t)
+    { return t < 0.15 || t > 1.85 ? 0.0 : (t < 0.65 ? 220.0 : (t < 1.25 ? 261.63 : 196.0)) * std::exp2 (semitones / 12.0); });
+    std::vector<float> x;
+    while (x.size() < (size_t) (seconds * 44100.0)) x.insert (x.end(), m.begin(), m.end());
+    auto file = juce::File::createTempFile (".wav");
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (file.createOutputStream().release(), 44100.0, 1, 24, {}, 0));
+    const float* ch[] = { x.data() };
+    w->writeFromFloatArrays (ch, 1, (int) x.size());
+    return file;
+}
+
+bool shiftAll (cantor::NoteList& notes, double st)
+{
+    for (auto& n : notes) n.pitchShift = st;
+    return ! notes.empty();
+}
+
+/** What is heard must be the render of the notes that are shown. */
+bool heardMatchesShown (Proc& p, FakeHead& head)
+{
+    pump (500);
+    return p.getTake() != nullptr && waitForPlayback (p, head, p.getTake()->timelineStart, expectedRender (*p.getTake(), p.getNotes()), 3000);
+}
+}
+
+TEST ("qa2: rapid load / edit / load sequences stay consistent")
+{
+    const auto a = melodyFile (20.0, 0.0), b = melodyFile (14.0, 4.0);
+    const auto before = TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav");
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (b);
+    CHECK (waitForTake (p));
+    std::mt19937 rng (5);
+    for (int round = 0; round < 6; ++round)
+    {
+        for (int i = 0; i < 6; ++i)
+        {
+            if (rng() % 2) p.loadAudioFile (rng() % 2 ? a : b);
+            else           p.applyEdit ([&] (cantor::NoteList& n) { return shiftAll (n, (double) (rng() % 9) - 4.0); });
+            pump ((int) (rng() % 120));
+            rememberTake (p);
+        }
+        CHECK_MSG (heardMatchesShown (p, head), "round %d: playback differs from the notes shown", round);
+        rememberTake (p);
+    }
+    // Takes replaced before they were ever shown leave their files behind: remove the ones made
+    // here, recognised by their exact length (other test shards write to the same folder).
+    for (const auto& f : TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+        if (! before.contains (f) && (std::abs (f.getSize() - 4 * 20 * 44100) < 200 || std::abs (f.getSize() - 4 * 14 * 44100) < 200))
+            createdTakes.push_back (f);
+    a.deleteFile();
+    b.deleteFile();
+}
+
+/** Edits `delay` ms before a sample-rate change. */
+static void editBeforeRateChange (std::initializer_list<int> delays)
+{
+    const auto file = melodyFile (40.0, 0.0);
+    for (int delay : delays)
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (file);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        pump (500);
+        CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 3.0); }));
+        if (delay > 0) pump (delay);
+        p.setRateAndBufferSizeDetails (48000.0, 2048);
+        p.prepareToPlay (48000.0, 2048);
+        for (int i = 0; i < 500 && p.getTake()->sampleRate != 48000.0; ++i) pump (20);
+        CHECK_MSG (heardMatchesShown (p, head), "%d ms: playback differs from the notes shown", delay);
+        CHECK_MSG (! p.getNotes().empty() && p.getNotes()[0].pitchShift == 3.0, "edit made %d ms before the rate change was lost", delay);
+    }
+    file.deleteFile();
+}
+TEST ("qa2: edits 0 and 5 ms before a sample-rate change are kept and consistent") { editBeforeRateChange ({ 0, 5 }); }
+TEST ("qa2: edits 60 and 150 ms before a sample-rate change are kept and consistent") { editBeforeRateChange ({ 60, 150 }); }
+
+TEST ("qa2: an edit during a sample-rate conversion is kept and consistent")
+{
+    const auto file = melodyFile (40.0, 0.0);
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (file);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        pump (500);
+        p.setRateAndBufferSizeDetails (48000.0, 2048);
+        p.prepareToPlay (48000.0, 2048);
+        for (int i = 0; i < 400 && ! p.getStatus().startsWith ("Analysing"); ++i) pump (2);
+        const bool inWindow = p.getTake()->sampleRate == 44100.0;
+        CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 3.0); }));
+        for (int i = 0; i < 500 && p.getTake()->sampleRate != 48000.0; ++i) pump (20);
+        CHECK (heardMatchesShown (p, head));
+        CHECK_MSG (! inWindow || p.getNotes()[0].pitchShift == 3.0, "edit made during the conversion was lost");
+    }
+    file.deleteFile();
+}
+
+TEST ("qa2: a failed load does not discard an edit's render")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    pump (300);
+    CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 3.0); }));
+    p.loadAudioFile (file.getSiblingFile ("cantor_qa_missing.wav"));
+    CHECK_MSG (heardMatchesShown (p, head), "the edit is shown but not heard");
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;

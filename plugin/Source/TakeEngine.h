@@ -16,6 +16,7 @@ struct TakeData
     double sampleRate = 44100.0;
     int64_t timelineStart = 0;    // host timeline sample where the take starts
     juce::File file;              // persisted copy of `audio`
+    juce::Uuid id;                // kept when the take is converted to another sample rate
     cantor::Analysis analysis;
 };
 
@@ -61,7 +62,7 @@ public:
     {
         std::shared_ptr<const TakeData> take;
         cantor::NoteList notes;
-        double rateRatio = 0.0; // > 0: same take converted to a new rate (scale, keep history)
+        bool ownsFile = false; // the take file was created for this take
     };
     /** Polled from the message thread: a newly analysed take, if any. */
     std::optional<Result> popResult();
@@ -74,7 +75,7 @@ private:
     void run() override;
     void drainCapture();
     void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
-                    std::optional<cantor::NoteList> notes, bool persist, double rateRatio = 0.0);
+                    std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom = {});
     void conformToRate();
     void renderNow (const cantor::NoteList& notes);
     void publish (std::unique_ptr<RenderedTake> take);
