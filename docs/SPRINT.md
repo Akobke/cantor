@@ -141,3 +141,13 @@ smoothed output period; smoothed pulse positions. Found on the way: pulse positi
 ±3.2 samples (≈ 2 % of a period) even on a clean steady synthetic voice.
 User: fuzz audible from −3 st. Parked by the user (large downward shifts rare); next: words not
 detected as notes.
+
+### Missed words (user report, in progress)
+Diagnosis over the 14-file corpus plus "tropics": loud stretches with no note are mostly
+consonants in sung vocals (5,000–22,000 zero crossings/s, correctly no note). Speech and rap lose
+real words: spoken word 19 % of loud audio in notes, "Party At" rap 44 %; their gaps are voice-like
+(≈ 1,000–1,500 crossings/s) and mostly never get a pitch (YIN voicing threshold 0.3), a few are
+rejected as unclear (D-008). Voicing threshold 0.3 → 0.5: voice-like audio without a note 18 % → 6 %,
+but consonant audio inside notes 27 % → 37 % and the breath-in FX gets 8 notes instead of 1. The
+clear-pitch thresholds make no difference. Needs a better rule than one threshold; waiting on the
+user's audio with the words that go missing.
