@@ -12,6 +12,8 @@ namespace
     }
 
     constexpr float dragThresholdPx = 3.0f;
+    constexpr float edgeGrabPx = 4.0f;          // this close to a note's start or end: stretch
+    constexpr double minNoteSeconds = 0.02;     // shortest a note can be stretched or squeezed to
     constexpr double minPxPerSecond = 10.0, maxPxPerSecond = 2000.0;
     constexpr double minPxPerSemitone = 5.0, maxPxPerSemitone = 48.0;
 
@@ -53,6 +55,7 @@ void NoteEditor::refresh()
 
     offsets = shownTake != nullptr ? cantor::computePitchOffsets (shownTake->analysis.track, processor.getNotes())
                                    : std::vector<float> {};
+    timeMap = shownTake != nullptr ? cantor::TimeMap (processor.getNotes(), (int64_t) shownTake->audio.size()) : cantor::TimeMap {};
     repaint();
 }
 
@@ -107,10 +110,27 @@ void NoteEditor::setSelection (std::set<uint32_t> s)
 
 juce::Rectangle<float> NoteEditor::noteBounds (const cantor::Note& n) const
 {
-    const float x0 = timeToX (sampleToSeconds (n.start));
-    const float x1 = timeToX (sampleToSeconds (n.end));
+    const float x0 = timeToX (sampleToSeconds (n.outputStart()));
+    const float x1 = timeToX (sampleToSeconds (n.outputEnd()));
     const float h = (float) pxPerSemitone * 0.9f;
     return { x0, midiToY (n.pitch()) - h / 2.0f, std::max (2.0f, x1 - x0), h };
+}
+
+int NoteEditor::edgeAt (const cantor::Note& n, juce::Point<float> p) const
+{
+    const auto r = noteBounds (n);
+    if (r.getWidth() < 3.0f * edgeGrabPx || p.y < r.getY() - 2.0f || p.y > r.getBottom() + 2.0f)
+        return 0;
+    if (std::abs (p.x - r.getX()) <= edgeGrabPx)
+        return -1;
+    if (std::abs (p.x - r.getRight()) <= edgeGrabPx)
+        return 1;
+    return 0;
+}
+
+int64_t NoteEditor::minNoteLength() const
+{
+    return shownTake != nullptr ? (int64_t) (minNoteSeconds * shownTake->sampleRate) : 1;
 }
 
 const cantor::Note* NoteEditor::noteAt (juce::Point<float> p) const
@@ -175,8 +195,10 @@ void NoteEditor::paintCurves (juce::Graphics& g)
 {
     const auto& track = shownTake->analysis.track;
     const double t0 = xToTime (keyboardWidth), t1 = xToTime ((float) getWidth());
-    const auto first = (size_t) std::max (0.0, t0 * track.sampleRate / track.hop);
-    const auto last = std::min (track.frames.size(), (size_t) std::max (0.0, t1 * track.sampleRate / track.hop + 2));
+    // Frames are in source time; the view shows output time.
+    const double s0 = timeMap.sourceAt (t0 * track.sampleRate), s1 = timeMap.sourceAt (t1 * track.sampleRate);
+    const auto first = (size_t) std::max (0.0, s0 / track.hop - 1);
+    const auto last = std::min (track.frames.size(), (size_t) std::max (0.0, s1 / track.hop + 2));
 
     for (const bool edited : { false, true })
     {
@@ -186,7 +208,8 @@ void NoteEditor::paintCurves (juce::Graphics& g)
         {
             if (! track.isVoiced (i)) { drawing = false; continue; }
             const double midi = track.midi (i) + (edited && i < offsets.size() ? offsets[i] : 0.0f);
-            const juce::Point<float> p (timeToX (sampleToSeconds (track.frameToSample (i))), midiToY (midi));
+            const auto at = (int64_t) std::llround (timeMap.outputAt ((double) track.frameToSample (i)));
+            const juce::Point<float> p (timeToX (sampleToSeconds (at)), midiToY (midi));
             if (drawing) path.lineTo (p); else path.startNewSubPath (p);
             drawing = true;
         }
@@ -272,11 +295,19 @@ void NoteEditor::paintRulerAndKeyboard (juce::Graphics& g)
 
 // ---- interaction ---------------------------------------------------------------
 
+void NoteEditor::mouseMove (const juce::MouseEvent& e)
+{
+    const auto* hit = shownTake != nullptr && e.position.x >= keyboardWidth && e.position.y >= rulerHeight ? noteAt (e.position) : nullptr;
+    setMouseCursor (hit != nullptr && edgeAt (*hit, e.position) != 0 ? juce::MouseCursor::LeftRightResizeCursor
+                                                                       : juce::MouseCursor::NormalCursor);
+}
+
 void NoteEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
     dragAnchor.reset();
     dragging = false;
+    dragEdge = 0;
     collapseSelectionOnClick = false;
 
     // Custom scale: click piano keys to choose its notes.
@@ -316,6 +347,12 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
         {
             collapseSelectionOnClick = s.size() > 1;
         }
+        dragEdge = e.mods.isShiftDown() ? 0 : edgeAt (*hit, e.position);
+        if (dragEdge != 0) // stretching acts on the grabbed note only
+        {
+            s = { hit->id };
+            collapseSelectionOnClick = false;
+        }
         setSelection (std::move (s));
         dragAnchor = hit->id;
         dragStartNotes = processor.getNotes();
@@ -330,19 +367,42 @@ void NoteEditor::mouseDrag (const juce::MouseEvent& e)
 {
     if (! dragAnchor || ! selection.count (*dragAnchor))
         return;
-    if (! dragging && (float) std::abs (e.getDistanceFromDragStartY()) < dragThresholdPx)
+    const float dx = (float) e.getDistanceFromDragStartX(), dy = (float) e.getDistanceFromDragStartY();
+    if (! dragging && std::max (std::abs (dx), std::abs (dy)) < dragThresholdPx)
         return;
 
     if (! dragging)
     {
+        // The first movement decides: an edge stretches, sideways moves in time, up/down changes pitch.
+        dragMode = dragEdge < 0 ? DragMode::resizeStart
+                 : dragEdge > 0 ? DragMode::resizeEnd
+                 : std::abs (dx) > std::abs (dy) ? DragMode::time : DragMode::pitch;
         processor.beginGesture();
         dragging = true;
     }
 
     auto edited = dragStartNotes;
     const auto* anchor = cantor::NoteOps::find (edited, *dragAnchor);
-    if (anchor == nullptr)
+    if (anchor == nullptr || shownTake == nullptr)
         return;
+
+    const auto length = (int64_t) shownTake->audio.size();
+    if (dragMode == DragMode::time)
+    {
+        const auto delta = (int64_t) std::llround (dx / pxPerSecond * shownTake->sampleRate);
+        cantor::NoteOps::moveTime (edited, { selection.begin(), selection.end() }, delta, length, minNoteLength());
+        processor.updateDuringGesture (edited);
+        return;
+    }
+    if (dragMode != DragMode::pitch)
+    {
+        const bool endEdge = dragMode == DragMode::resizeEnd;
+        const auto grabbed = endEdge ? anchor->outputEnd() : anchor->outputStart();
+        const auto position = grabbed + (int64_t) std::llround (dx / pxPerSecond * shownTake->sampleRate);
+        cantor::NoteOps::resizeTime (edited, *dragAnchor, endEdge, position, length, minNoteLength());
+        processor.updateDuringGesture (edited);
+        return;
+    }
 
     // Default: the grabbed note's pitch snaps to the scale. Alt: free (cents).
     const double raw = -e.getDistanceFromDragStartY() / pxPerSemitone;
@@ -370,7 +430,7 @@ void NoteEditor::mouseDoubleClick (const juce::MouseEvent& e)
     if (const auto* hit = noteAt (e.position))
     {
         const auto id = hit->id;
-        const auto position = (int64_t) (xToTime (e.position.x) * shownTake->sampleRate);
+        const auto position = (int64_t) timeMap.sourceAt (xToTime (e.position.x) * shownTake->sampleRate);
         const auto& track = shownTake->analysis.track;
         processor.applyEdit ([&] (cantor::NoteList& notes) { return cantor::NoteOps::split (notes, track, id, position); });
     }

@@ -9,9 +9,12 @@
 namespace cantor
 {
 
-/** A detected note plus its non-destructive edit parameters. Positions are source samples. */
+/** A detected note plus its non-destructive edit parameters. `start`/`end` are where it was
+    sung (source samples); `outStart`/`outEnd` are where it sounds after timing edits. */
 struct Note
 {
+    static constexpr int64_t unmoved = INT64_MIN;
+
     uint32_t id = 0;
     int64_t start = 0;
     int64_t end = 0;               // exclusive
@@ -21,18 +24,47 @@ struct Note
     double driftCorrection = 0.0;  // 0 = keep slow pitch drift, 1 = flatten to centre
     double modulationScale = 1.0;  // 0 = remove vibrato/fast modulation, 1 = keep, 2 = double
     bool muted = false;
+    int64_t outStart = unmoved;    // unmoved: same as start
+    int64_t outEnd = unmoved;      // unmoved: same as end
 
     double pitch() const { return originalPitch + pitchShift; }
+    int64_t outputStart() const { return outStart == unmoved ? start : outStart; }
+    int64_t outputEnd() const { return outEnd == unmoved ? end : outEnd; }
+    bool isRetimed() const { return outputStart() != start || outputEnd() != end; }
+    /** Converts every position to another sample rate. */
+    void scaleTimes (double ratio);
 
     /** Exact comparison: used to detect whether an edit changed anything. */
     bool operator== (const Note& o) const
     {
-        return std::tie (id, start, end, originalPitch, pitchShift, driftCorrection, modulationScale, muted)
-            == std::tie (o.id, o.start, o.end, o.originalPitch, o.pitchShift, o.driftCorrection, o.modulationScale, o.muted);
+        return std::make_tuple (id, start, end, outputStart(), outputEnd(), originalPitch, pitchShift, driftCorrection, modulationScale, muted)
+            == std::make_tuple (o.id, o.start, o.end, o.outputStart(), o.outputEnd(), o.originalPitch, o.pitchShift, o.driftCorrection, o.modulationScale, o.muted);
     }
+    bool operator!= (const Note& o) const { return ! (*this == o); }
 };
 
 using NoteList = std::vector<Note>;
+
+/** Piecewise-linear map between output time (where notes sound) and source time (where they
+    were sung), anchored at every note boundary and at both ends of the take. Between notes the
+    gaps stretch or shrink; inside a note time stretches evenly (DECISIONS D-010). */
+class TimeMap
+{
+public:
+    TimeMap() = default;
+    TimeMap (const NoteList& notes, int64_t length);
+
+    bool isIdentity() const { return identity; }
+    double sourceAt (double outputTime) const;
+    double outputAt (double sourceTime) const;
+    /** Output samples per source sample around `sourceTime` (1 = not stretched). */
+    double stretchAt (double sourceTime) const;
+
+private:
+    struct Anchor { double out, src; };
+    std::vector<Anchor> anchors;
+    bool identity = true;
+};
 
 /** Pitches that correction and snapping may land on. */
 struct Scale
@@ -65,6 +97,15 @@ namespace NoteOps
     /** Merges the given notes (must be at least two) into one spanning all of them,
         absorbing any note in between so notes never overlap. The merged note keeps the target pitch of the longest input. */
     bool merge (NoteList& notes, const PitchTrack& track, const std::vector<uint32_t>& ids);
+
+    /** Moves the given notes by `delta` output samples. An unselected note that touches a moved
+        note stretches on that side; gaps shrink down to nothing. `delta` is limited so every note
+        keeps `minLength` and stays inside [0, length). Returns the delta applied. */
+    int64_t moveTime (NoteList& notes, const std::vector<uint32_t>& ids, int64_t delta, int64_t length, int64_t minLength);
+
+    /** Moves one edge of a note to `position` (output samples), stretching or compressing it. A
+        touching neighbour on that side follows. Returns false when nothing changed. */
+    bool resizeTime (NoteList& notes, uint32_t id, bool endEdge, int64_t position, int64_t length, int64_t minLength);
 
     /** Shift so the note's centre lands on the nearest pitch of `scale`, scaled by strength 0..1. */
     double centreCorrectionShift (const Note& note, double strength, const Scale& scale = {});

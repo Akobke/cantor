@@ -47,3 +47,19 @@ pitch is smooth: 80 % of frame-to-frame steps within 13 cents of the average ste
 ## D-009 Unedited phrases are copied, edits re-render one phrase
 A voiced stretch without pitch change is copied from the source. Changes are re-rendered between
 unvoiced gaps (≥ 60 ms), where pitch-synchronous grains have no history to carry over.
+
+## D-010 Timing edits: per-note output times and a piecewise-linear time map
+A note keeps where it was sung (`start`/`end`, source samples) and gains where it sounds
+(`outStart`/`outEnd`, unset = unmoved). The time map is anchored at every note boundary and at
+both ends of the take, so the take keeps its length. Inside a note time stretches evenly. The
+gaps between notes (breaths, consonants, silence) absorb moves: a gap can shrink to nothing,
+and a note can't pass its neighbour. A neighbour that touches the moved note stretches on that
+side. Every note keeps ≥ 20 ms.
+Rendering stays TD-PSOLA. Grains are placed in output time and read from the mapped source
+time, so voiced audio keeps its pitch period (no pitch change from stretching) and unvoiced
+audio is copied in 5 ms grains. A stretched voiced stretch is re-synthesised; a moved but
+unstretched note copies as before. Any timing change re-renders the whole take (≈ 2000×
+realtime, so a 3-minute take takes < 0.1 s); pitch edits under unchanged timing stay
+incremental (D-009).
+Rejected: moving audio as a block with crossfades (clicks at every edge, and no stretch);
+a phase vocoder (smears transients and formants, and the core is pitch-synchronous anyway).

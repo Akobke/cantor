@@ -23,7 +23,7 @@ source audio (mono, fs) ─► PitchDetector ─► PitchTrack ─► NoteSegmen
                                └────────► PitchMarks                      ▼
                                                │                     EditModel
                                                ▼                         │
-              TimeMap (identity until M6) ─► Resynth (TD-PSOLA) ◄── PitchCurve(target f0)
+              TimeMap (D-010)     ─► Resynth (TD-PSOLA) ◄── PitchCurve(target f0)
                                                │
                                                ▼
                                          rendered take ─► audio thread playback

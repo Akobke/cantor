@@ -3,6 +3,7 @@
 #include "cantor/PitchDetector.h"
 
 #include <algorithm>
+#include <array>
 
 namespace cantor
 {
@@ -137,6 +138,7 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
 {
     std::fill (out.begin() + from, out.begin() + to, 0.0f);
     const auto& m = marks.positions;
+    const TimeMap map (notes, n);
 
     // A voiced stretch without any pitch change is copied like unvoiced audio. It begins and
     // ends at silence or noise, so no pitch-synchronous alignment is needed at its edges.
@@ -146,7 +148,8 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
         size_t j = i;
         bool edited = false;
         for (; j < track.frames.size() && track.isVoiced (j); ++j)
-            edited |= std::abs (offsets[j]) > 1e-6f;
+            edited |= std::abs (offsets[j]) > 1e-6f
+                    || std::abs (map.stretchAt ((double) track.frameToSample (j)) - 1.0) > 1e-9;
         std::fill (resynthesise.begin() + (ptrdiff_t) i, resynthesise.begin() + (ptrdiff_t) j, (char) edited);
         i = j + 1;
     }
@@ -174,12 +177,16 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
 
     const double unvoicedHop = std::max (1.0, std::round (unvoicedGrainSeconds * track.sampleRate));
 
-    // Output time u maps to source time t. Identity until the time map lands (BL-060).
-    auto sourceTimeAt = [] (double u) { return u; };
+    // Output time u maps to source time t (D-010).
+    auto sourceTimeAt = [&] (double u) { return map.sourceAt (u); };
+    auto outputTimeOf = [&] (int64_t mark) { return map.outputAt ((double) mark); };
 
-    double u = (double) from;
+    // Start on the unvoiced grid and run until a grain lies past the range, so a partial render
+    // blends its first and last samples exactly as a full render does: under a time map,
+    // neighbouring unvoiced grains read from different source offsets.
+    double u = std::floor ((double) from / unvoicedHop) * unvoicedHop;
     bool wasVoiced = false, steppedOffMarks = false;
-    while (u < (double) to)
+    while (grains.empty() || grains.back().out < (double) to)
     {
         const double t = sourceTimeAt (u);
         const auto ts = (int64_t) std::lround (t);
@@ -207,25 +214,25 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
             // Entering a voiced region, or a new run of marks after an irregular gap: lock onto
             // the mark so grain timing does not drift and unedited audio stays exact.
             const bool runStart = k == 0 || ! inRange ((double) (m[k] - m[k - 1]));
-            if (! wasVoiced || ((runStart || steppedOffMarks) && (double) m[k] != u))
+            if (! wasVoiced || ((runStart || steppedOffMarks) && outputTimeOf (m[k]) != u))
             {
                 // Only ever move forward past the previous grain, and only to a mark close to
                 // the current position: jumping to a distant run would skip (silence) the
                 // unvoiced audio in between.
                 size_t target = k;
-                if (! grains.empty() && (double) m[target] <= grains.back().out && target + 1 < m.size())
+                if (! grains.empty() && outputTimeOf (m[target]) <= grains.back().out && target + 1 < m.size())
                     ++target;
-                const bool ahead = grains.empty() || (double) m[target] > grains.back().out;
-                if (ahead && std::abs ((double) m[target] - u) <= 0.75 * expected)
+                const bool ahead = grains.empty() || outputTimeOf (m[target]) > grains.back().out;
+                if (ahead && std::abs (outputTimeOf (m[target]) - u) <= 0.75 * expected)
                 {
                     k = target;
-                    u = (double) m[k]; // identity map: output == source time
+                    u = outputTimeOf (m[k]); // unedited timing: exactly the source position
                 }
             }
             const double next = k + 1 < m.size() ? spacingAt (k, k + 1) : expected;
             const double prev = k > 0 ? spacingAt (k - 1, k) : expected;
             double step = std::max (1.0, next / ratioAt (t));
-            if (voicedF0 ((int64_t) std::lround (u + step)) <= 0.0)
+            if (voicedF0 ((int64_t) std::lround (sourceTimeAt (u + step))) <= 0.0)
                 step = std::min (step, next); // leave the phrase promptly, whatever the edit
             steppedOffMarks = k + 1 >= m.size() || ! inRange ((double) (m[k + 1] - m[k]));
 
@@ -243,7 +250,7 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
         double nextU = (std::floor (u / unvoicedHop) + 1.0) * unvoicedHop;
         auto up = std::upper_bound (m.begin(), m.end(), ts);
         if (up != m.end() && (double) *up < sourceTimeAt (nextU) && voicedF0 (*up) > 0.0)
-            nextU = (double) *up;
+            nextU = std::max (u + 1.0, outputTimeOf (*up));
         u = nextU;
     }
 
@@ -294,10 +301,11 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
     {
         if (! note.muted)
             continue;
-        for (int64_t s = std::max (from, note.start - fade); s < std::min (to, note.end + fade); ++s)
+        const auto start = note.outputStart(), end = note.outputEnd();
+        for (int64_t s = std::max (from, start - fade); s < std::min (to, end + fade); ++s)
         {
-            const double in = std::clamp ((double) (s - (note.start - fade)) / fade, 0.0, 1.0);
-            const double outFade = std::clamp ((double) (note.end + fade - s) / fade, 0.0, 1.0);
+            const double in = std::clamp ((double) (s - (start - fade)) / fade, 0.0, 1.0);
+            const double outFade = std::clamp ((double) (end + fade - s) / fade, 0.0, 1.0);
             const double gain = 1.0 - std::min (in, outFade);
             out[(size_t) s] *= (float) gain;
         }
@@ -321,8 +329,25 @@ SampleRange renderChanges (const float* x, int64_t n, const PitchTrack& track, c
     if (n <= 0 || track.frames.empty() || (int64_t) audio.size() != n)
         return { 0, 0 };
 
-    const auto oldOffsets = computePitchOffsets (track, before, curveParams);
     const auto offsets = computePitchOffsets (track, after, curveParams);
+
+    // A timing change moves audio around the whole take; rendering is fast enough to redo it all.
+    auto timing = [] (const NoteList& list)
+    {
+        std::vector<std::array<int64_t, 4>> t;
+        for (const auto& note : list)
+            if (note.isRetimed())
+                t.push_back ({ note.start, note.end, note.outputStart(), note.outputEnd() });
+        return t;
+    };
+    const auto afterTiming = timing (after);
+    if (timing (before) != afterTiming)
+    {
+        renderRange (x, n, track, marks, after, offsets, 0, n, audio);
+        return { 0, n };
+    }
+    const TimeMap map (after, n);
+    const auto oldOffsets = computePitchOffsets (track, before, curveParams);
     const auto numFrames = (int64_t) track.frames.size();
 
     // Changed frames: different pitch offsets, or under a note whose mute state or extent changed.
@@ -336,6 +361,7 @@ SampleRange renderChanges (const float* x, int64_t n, const PitchTrack& track, c
         for (const auto& note : list)
             if (note.muted && std::none_of (other.begin(), other.end(), [&] (const Note& o)
                                             { return o.muted && o.start == note.start && o.end == note.end; }))
+                // Frames are in source time.
                 include (note.start / track.hop - 2, note.end / track.hop + 2);
     };
     includeMutes (before, after);
@@ -360,7 +386,8 @@ SampleRange renderChanges (const float* x, int64_t n, const PitchTrack& track, c
     };
     const int64_t a = unvoicedRun (std::clamp<int64_t> (first, 0, numFrames - 1), -1);
     const int64_t b = unvoicedRun (std::clamp<int64_t> (last, 0, numFrames - 1), 1);
-    const SampleRange range { std::clamp<int64_t> (a * track.hop, 0, n), b >= numFrames ? n : std::clamp<int64_t> (b * track.hop, 0, n) };
+    auto toOutput = [&] (int64_t s) { return std::clamp<int64_t> ((int64_t) std::llround (map.outputAt ((double) s)), 0, n); };
+    const SampleRange range { a <= 0 ? 0 : toOutput (a * track.hop), b >= numFrames ? n : toOutput (b * track.hop) };
     renderRange (x, n, track, marks, after, offsets, range.start, range.end, audio);
     return range;
 }

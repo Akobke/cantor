@@ -19,6 +19,11 @@ namespace
             t.setProperty ("driftCorrection", n.driftCorrection, nullptr);
             t.setProperty ("modulationScale", n.modulationScale, nullptr);
             t.setProperty ("muted", n.muted, nullptr);
+            if (n.isRetimed())
+            {
+                t.setProperty ("outStart", (juce::int64) n.outputStart(), nullptr);
+                t.setProperty ("outEnd", (juce::int64) n.outputEnd(), nullptr);
+            }
             tree.appendChild (t, nullptr);
         }
         return tree;
@@ -38,6 +43,12 @@ namespace
             n.driftCorrection = t["driftCorrection"];
             n.modulationScale = t.getProperty ("modulationScale", 1.0);
             n.muted = t["muted"];
+            if (t.hasProperty ("outStart") && t.hasProperty ("outEnd")
+                && (juce::int64) t["outEnd"] > (juce::int64) t["outStart"])
+            {
+                n.outStart = (juce::int64) t["outStart"];
+                n.outEnd = (juce::int64) t["outEnd"];
+            }
             if (n.end > n.start)
                 notes.push_back (n);
         }
@@ -227,10 +238,7 @@ void CantorAudioProcessor::timerCallback()
             auto convert = [ratio = result->take->sampleRate / take->sampleRate] (cantor::NoteList& list)
             {
                 for (auto& n : list)
-                {
-                    n.start = (int64_t) std::llround ((double) n.start * ratio);
-                    n.end = (int64_t) std::llround ((double) n.end * ratio);
-                }
+                    n.scaleTimes (ratio);
             };
             history.transform (convert);
             convert (notes);

@@ -35,7 +35,8 @@ enable_testing()
 add_executable(cantor_tests
     tests/TestMain.cpp
     tests/AnalysisTests.cpp
-    tests/ResynthTests.cpp)
+    tests/ResynthTests.cpp
+    tests/TimingTests.cpp)
 target_link_libraries(cantor_tests PRIVATE cantor_core)
 target_include_directories(cantor_tests PRIVATE tests)
 add_test(NAME cantor_tests COMMAND cantor_tests)

@@ -30,10 +30,7 @@ namespace
     cantor::NoteList scaleNotes (cantor::NoteList notes, double ratio)
     {
         for (auto& n : notes)
-        {
-            n.start = (int64_t) std::llround ((double) n.start * ratio);
-            n.end = (int64_t) std::llround ((double) n.end * ratio);
-        }
+            n.scaleTimes (ratio);
         return notes;
     }
 

@@ -8,7 +8,7 @@ listened to and accepted; then timing edits. Branch `sprint-3`.
 | BL-073 | Live 12 session: scan, insert on a vocal track, Transfer, edit, save, reopen | Every step of the DAW checklist in `docs/TESTING.md` done in Live and recorded here, with what failed | **Done: all six steps pass.**
 | BL-100 | Suspected clicks at −7 st, then whatever the listening check finds | User listens to unedited, ±small and ±large shifts on 3 vocals; every audible problem logged and fixed or backlogged |
 | BL-107 | CI on macOS and Windows | Done before the sprint: `.github/workflows/build.yml` |
-| Timing | Move and stretch notes (planned after the Live session) | Defined once the Live findings are in |
+| BL-060, 061 | Move notes in time (drag sideways) and stretch them (drag an edge); timing saved, undoable, converted on rate change | Moved note sounds at its new time with the same audio and pitch; stretched notes keep pitch (< 10 cents) and level (< 1.5 dB) with no clicks; the rest of the take is exact; incremental render = full; user listens on a real vocal; QA verifies | **Implemented, tests pass; QA and listening pending** |
 
 ### Live 12 session (2026-12-20, Ableton Live 12 Standard, 44.1 kHz)
 | Checklist step | Result |

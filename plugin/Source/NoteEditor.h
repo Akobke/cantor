@@ -26,6 +26,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseMove (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -41,6 +42,9 @@ private:
     float midiToY (double midi) const { return rulerHeight + (float) ((viewTop - midi) * pxPerSemitone); }
     double sampleToSeconds (int64_t s) const;
     const cantor::Note* noteAt (juce::Point<float>) const;
+    /** -1 / +1 when the point is on a note's start / end edge (drag to stretch), else 0. */
+    int edgeAt (const cantor::Note&, juce::Point<float>) const;
+    int64_t minNoteLength() const;
     void fitView();
     void setSelection (std::set<uint32_t>);
 
@@ -52,6 +56,7 @@ private:
     CantorAudioProcessor& processor;
     const TakeData* shownTake = nullptr;
     std::vector<float> offsets; // edited - original pitch per analysis frame
+    cantor::TimeMap timeMap;    // source -> output time (curves are drawn where they sound)
 
     bool fitPending = false; // take shown before the component had a size
     int64_t shownPlayhead = 0;
@@ -62,5 +67,8 @@ private:
     std::optional<uint32_t> dragAnchor;
     cantor::NoteList dragStartNotes;
     bool dragging = false;
+    enum class DragMode { pitch, time, resizeStart, resizeEnd };
+    DragMode dragMode = DragMode::pitch;
+    int dragEdge = 0; // edge grabbed at mouse down
     bool collapseSelectionOnClick = false; // plain click on one of several selected notes
 };

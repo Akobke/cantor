@@ -2,6 +2,7 @@
 //
 //   cantor_cli analyse <in>
 //   cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]
+//                     [--move note seconds] [--stretch note factor]   (repeatable)
 //   cantor_cli bench <file-or-dir>...
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -75,7 +76,7 @@ namespace
         {
             if (n.muted || (double) (n.end - n.start) / sr < 0.1)
                 continue;
-            if (auto c = cantor::measurePitchCentre (track, n.start, n.end))
+            if (auto c = cantor::measurePitchCentre (track, n.outputStart(), n.outputEnd()))
             {
                 // Expression edits move the measured centre; only pure shifts have an exact target.
                 if (n.driftCorrection == 0.0 && n.modulationScale == 1.0)
@@ -134,6 +135,30 @@ namespace
             if (correct > 0.0) n.pitchShift = cantor::NoteOps::centreCorrectionShift (n, correct);
             n.driftCorrection = drift;
             n.modulationScale = mod;
+        }
+
+        // Timing (note numbers as `analyse` prints them): --move N seconds, --stretch N factor.
+        const auto length = (int64_t) a.mono.size(), minLength = (int64_t) (0.02 * a.sampleRate);
+        for (int i = 0; i + 2 < args.size(); ++i)
+        {
+            const int index = args[i + 1].getIntValue() - 1;
+            if ((args[i] != "--move" && args[i] != "--stretch") || index < 0 || index >= (int) an.notes.size())
+                continue;
+            const auto& note = an.notes[(size_t) index];
+            const double value = args[i + 2].getDoubleValue();
+            if (args[i] == "--move")
+            {
+                const auto want = (int64_t) std::llround (value * a.sampleRate);
+                const auto got = cantor::NoteOps::moveTime (an.notes, { note.id }, want, length, minLength);
+                std::printf ("note %d moved %+.3f s%s\n", index + 1, (double) got / a.sampleRate, got != want ? " (limited)" : "");
+            }
+            else
+            {
+                const auto end = note.outputStart() + (int64_t) std::llround ((double) (note.outputEnd() - note.outputStart()) * value);
+                cantor::NoteOps::resizeTime (an.notes, note.id, true, end, length, minLength);
+                std::printf ("note %d now %.3f s long (was %.3f s)\n", index + 1, (double) (note.outputEnd() - note.outputStart()) / a.sampleRate,
+                             (double) (note.end - note.start) / a.sampleRate);
+            }
         }
 
         const auto t = std::chrono::steady_clock::now();
@@ -220,6 +245,6 @@ int main (int argc, char** argv)
         return benchCommand (args);
     }
 
-    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n  cantor_cli bench <file-or-dir>...\n");
+    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n                 [--move note seconds] [--stretch note factor]\n  cantor_cli bench <file-or-dir>...\n");
     return 2;
 }

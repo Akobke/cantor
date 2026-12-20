@@ -182,7 +182,7 @@ TEST ("ui: drag notes with snap, fine drag, scale snap, undo and redo")
     // A drag that returns no change must not leave an empty undo step.
     r.click (r.at (2));
     CHECK (! r.enabled ("Undo"));
-    r.drag (r.at (2), r.at (2) + juce::Point<float> (40.0f, 4.0f)); // a third of a semitone snaps back
+    r.drag (r.at (2), r.at (2) + juce::Point<float> (2.0f, 4.0f)); // a third of a semitone snaps back
     CHECK (r.note (2).pitch() == 55.0 || r.note (2).pitchShift == 0.0);
     if (r.note (2).pitchShift == 0.0)
         CHECK (! r.enabled ("Undo"));
@@ -229,6 +229,67 @@ TEST ("ui: selection, multi-drag, split, merge, mute")
     CHECK (r.roll->getSelection().size() == 4);
     r.click ({ 600.0f, 120.0f }); // empty space
     CHECK (r.roll->getSelection().empty());
+}
+
+TEST ("ui: move notes in time, stretch by an edge, split a moved note, save and reload")
+{
+    Rig r;
+    if (r.p.getNotes().size() != 4) { CHECK (false); return; }
+    const auto original = r.p.getNotes();
+
+    // Sideways drag on the body: later in time, same audio, same pitch, one undo step.
+    r.drag (r.at (1), r.at (1) + juce::Point<float> (6.0f, 1.0f));
+    CHECK_MSG (r.note (1).outputStart() > original[1].start, "not moved: %lld", (long long) r.note (1).outputStart());
+    CHECK (r.note (1).outputEnd() - r.note (1).outputStart() == original[1].end - original[1].start);
+    CHECK (r.note (1).start == original[1].start && r.note (1).pitch() == original[1].pitch());
+    CHECK (! r.note (0).isRetimed());
+    r.snapshot ("moved");
+    CHECK (r.p.undo());
+    CHECK (r.p.getNotes() == original);
+    CHECK (r.p.redo());
+
+    // Mostly-vertical drag still changes pitch only.
+    const double pitch3 = r.note (3).pitch();
+    r.drag (r.at (3), r.at (3) + juce::Point<float> (1.0f, -semitonePx));
+    CHECK_MSG (! r.note (3).isRetimed() && r.note (3).pitch() == std::round (pitch3) + 1.0, "pitch %.3f", r.note (3).pitch());
+
+    // Grab the end edge of note 2: it stretches; its start and the audio it reads stay.
+    const auto rect = r.roll->noteBounds (r.note (2));
+    const auto edge = r.editor->getLocalPoint (r.roll, juce::Point<float> (rect.getRight() - 1.0f, rect.getCentreY()));
+    r.drag (edge, edge + juce::Point<float> (8.0f, 0.0f));
+    CHECK_MSG (r.note (2).outputEnd() > original[2].end, "not stretched: %lld", (long long) r.note (2).outputEnd());
+    CHECK (r.note (2).outputStart() == original[2].start && r.note (2).start == original[2].start && r.note (2).end == original[2].end);
+    CHECK (r.roll->getSelection() == std::set<uint32_t> { r.note (2).id });
+    r.snapshot ("stretched");
+
+    // Splitting the stretched note keeps where both halves sound.
+    const auto stretchedEnd = r.note (2).outputEnd();
+    r.doubleClick (r.at (2, 0.5f));
+    CHECK_MSG (r.p.getNotes().size() == 5, "split gave %zu notes", r.p.getNotes().size());
+    if (r.p.getNotes().size() != 5) return;
+    CHECK (r.note (2).outputStart() == original[2].start && r.note (3).outputEnd() == stretchedEnd);
+    CHECK (r.note (2).outputEnd() == r.note (3).outputStart());
+
+    // Save and reload: timing comes back exactly; then at 48 kHz it is converted.
+    juce::MemoryBlock state;
+    r.p.getStateInformation (state);
+    CantorAudioProcessor q;
+    q.prepareToPlay (44100.0, 512);
+    q.setStateInformation (state.getData(), (int) state.getSize());
+    for (int waited = 0; waited < 15000 && (q.getTake() == nullptr || q.getNotes().size() != 5); waited += 20)
+        pumpMs (20);
+    CHECK (q.getNotes().size() == 5);
+    for (size_t i = 0; i < std::min<size_t> (5, q.getNotes().size()); ++i)
+        CHECK_MSG (q.getNotes()[i].outputStart() == r.note (i).outputStart() && q.getNotes()[i].outputEnd() == r.note (i).outputEnd()
+                       && q.getNotes()[i].isRetimed() == r.note (i).isRetimed(), "note %zu timing differs after reload", i);
+    q.prepareToPlay (48000.0, 512);
+    for (int waited = 0; waited < 15000 && (q.getTake() == nullptr || q.getTake()->sampleRate != 48000.0); waited += 20)
+        pumpMs (20);
+    pumpMs (100);
+    const double ratio = 48000.0 / 44100.0;
+    for (size_t i = 0; i < std::min<size_t> (5, q.getNotes().size()); ++i)
+        CHECK_MSG (std::abs ((double) q.getNotes()[i].outputEnd() - (double) r.note (i).outputEnd() * ratio) <= 1.0,
+                   "note %zu end not converted to 48 kHz", i);
 }
 
 TEST ("ui: correct pitch, custom scale keys, zoom, scroll, playhead")
