@@ -1,4 +1,18 @@
-# Sprint 2 — Trustworthy analysis and a verified editor
+# Sprint 3 — In the DAW, by ear
+
+**Objective:** Cantor proven inside Ableton Live 12 with real vocals, and output the user has
+listened to and accepted; then timing edits. Branch `sprint-3`.
+
+| ID | Story | Acceptance |
+|---|---|---|
+| BL-073 | Live 12 session: scan, insert on a vocal track, Transfer, edit, save, reopen | Every step of the DAW checklist in `docs/TESTING.md` done in Live and recorded here, with what failed |
+| BL-100 | Suspected clicks at −7 st, then whatever the listening check finds | User listens to unedited, ±small and ±large shifts on 3 vocals; every audible problem logged and fixed or backlogged |
+| BL-107 | CI on macOS and Windows | Done before the sprint: `.github/workflows/build.yml` |
+| Timing | Move and stretch notes (planned after the Live session) | Defined once the Live findings are in |
+
+---
+
+# Sprint 2 (closed) — Trustworthy analysis and a verified editor
 
 **Objective:** notes and pitch curves that can be trusted on real vocals, an editor proven to
 work by interaction tests, and key/scale-aware correction. Branch `sprint-2`.
