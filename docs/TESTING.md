@@ -9,8 +9,8 @@
 | DAW | Manual checklist below | — |
 | Editor interaction | Mouse/key events on the real editor; PNGs with `CANTOR_UI_SNAPSHOTS=<dir>` (and `CANTOR_UI_VOCAL=<file>`) | `tests/EditorUiTests.cpp` |
 
-Run: `cmake --build build && ctest --test-dir build -j8 --output-on-failure` (~15 s; the integration
-suite is split into twelve shards). AU check: `auval -v aufx Cnt1 Hapy`.
+Run: `cmake --build build && ctest --test-dir build -j8 --output-on-failure` (~30 s; the integration
+suite is split into sixteen shards, each with a private takes folder: tests never touch the user's takes). AU check: `auval -v aufx Cnt1 Hapy`.
 
 ## Synthetic signals (`tests/Signals.h`)
 Additive harmonic "voice" following any f0 curve with a fixed vowel-like spectral envelope
@@ -38,7 +38,7 @@ factor of the whole bench. Vocoders, choirs and chopped stacks are not monophoni
 | f0 median error (synthetic) | < 5 cents | pass |
 | Identity render | ≥ 60 dB synthetic; ≥ 40 dB real | ≥ 152 dB on all 96 (Sprint 1: 10 of 12; breathy 39 dB, speech 37.5 dB) |
 | Shift accuracy synthetic ±1…12 st | ±5 cents | pass |
-| Shift accuracy real (wet) vocals | ≤ 10 cents median | medians over 96 files: +12 2.8, +5 2.8, −5 4.0, −12 8.2. Over the bar on the corpus: speech (up to 27), rap (up to 23), one wet ad-lib at −12 (30) |
+| Shift accuracy real (wet) vocals | ≤ 10 cents median | medians over 96 files: +12 2.9, +5 3.0, −5 4.0, −12 8.4. Over the bar on the corpus: speech (up to 27), rap (up to 23), one wet ad-lib at −12 (30) |
 | Formant envelope distance after +5 st | < 0.5 × resampling baseline | pass |
 | Max sample step after shift | ≤ 1.5 × source × pitch ratio | pass |
 

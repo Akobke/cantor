@@ -1631,6 +1631,73 @@ TEST ("qa5: engine: a load or clear queued right after a recording ends")
     file.deleteFile();
 }
 
+TEST ("qa6: engine: every order of recording, load and restore")
+{
+    const auto file = melodyFile (2.0, 0.0);
+    const auto x = tone (220.0, 1.0), y = tone (330.0, 1.5);
+    const auto wavs = [] (size_t samples)
+    {
+        int n = 0;
+        for (const auto& f : TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+            n += std::abs ((double) f.getSize() - 4.0 * (double) samples) < 200.0;
+        return n;
+    };
+    // 0: load then recording ends, 1: recording ends then restore, 2: recording, load, 3: recording, restore, load
+    const char* names[] = { "load, then recording ends", "recording ends, restore", "recording ends, load", "recording ends, restore, load" };
+    for (int order = 0; order < 4; ++order)
+    {
+        TakeEngine e;
+        e.prepare (44100.0);
+        std::vector<size_t> seen;
+        const auto collect = [&] (int ms) { for (int i = 0; i < ms / 10; ++i) { juce::Thread::sleep (10); if (auto r = e.popResult()) seen.push_back (r->take->audio.size()); } };
+        const int before = wavs (x.size());
+        e.beginCapture();
+        CHECK (e.pushCapture (x.data(), (int) x.size()));
+        juce::Thread::sleep (100);
+        if (order == 0) { e.loadFile (file, 0, std::nullopt, false, 1); e.finishCapture (0, 2); }
+        else
+        {
+            e.finishCapture (0, 1);
+            if (order == 1 || order == 3) e.clear (2);
+            if (order >= 2) e.loadFile (file, 0, std::nullopt, false, 3);
+        }
+        collect (2500);
+        juce::String got;
+        for (auto n : seen) got << (n == x.size() ? "rec " : (n == 88200 ? "load " : juce::String ((int) n) + " "));
+        std::printf ("    %-32s -> results: %s| recording files +%d\n", names[order], got.toRawUTF8(), wavs (x.size()) - before);
+        const size_t want = order == 0 ? x.size() : (order == 1 ? 0 : 88200);
+        CHECK_MSG (want == 0 ? seen.empty() : (! seen.empty() && seen.back() == want), "%s: wrong take last", names[order]);
+        CHECK_MSG (order == 0 || order == 2 || std::count (seen.begin(), seen.end(), x.size()) == 0, "%s: a recording from before the restore was shown", names[order]);
+        CHECK_MSG (wavs (x.size()) - before == 1, "%s: the recording was not kept on disk exactly once", names[order]);
+        e.beginCapture();
+        CHECK (e.pushCapture (y.data(), (int) y.size()));
+        juce::Thread::sleep (100);
+        e.finishCapture (500000, 9);
+        seen.clear();
+        collect (2500);
+        CHECK_MSG (seen.size() == 1 && seen[0] == y.size(), "%s: next recording wrong (%zu results)", names[order], seen.size());
+    }
+    file.deleteFile();
+}
+
+TEST ("qa6: a gesture begun with nothing shown, continued after a take appears")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.beginGesture();
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    auto n = p.getNotes();
+    n[0].modulationScale = 0.5;
+    p.updateDuringGesture (n);
+    const bool undone = p.undo();
+    CHECK_MSG (! undone || ! p.getNotes().empty(), "undo leaves the take with no notes at all");
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;

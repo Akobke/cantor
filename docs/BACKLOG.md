@@ -15,9 +15,9 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 |---|---|---|---|---|---|
 | BL-010 | YIN f0 detector with confidence + RMS | P0 | M | done | 002 |
 | BL-011 | Note segmentation (voiced regions, split at stable pitch change) | P0 | M | done | 010 |
-| BL-012 | pYIN/HMM smoothing to kill octave errors; breath/fricatives detected as notes (QA D7: 28 false notes on breathy file, octave errors on speech) | P0 | M | review | 010 |
-| BL-013 | Onset detection from energy/spectral flux for repeated same-pitch notes | P1 | M | review | 011 |
-| BL-014 | Vibrato & drift detection per note (rate, depth, drift curve) | P1 | M | review | 011 |
+| BL-012 | pYIN/HMM smoothing to kill octave errors; breath/fricatives detected as notes (QA D7: 28 false notes on breathy file, octave errors on speech) | P0 | M | done | 010 |
+| BL-013 | Onset detection from energy/spectral flux for repeated same-pitch notes | P1 | M | done | 011 |
+| BL-014 | Vibrato & drift detection per note (rate, depth, drift curve) | P1 | M | done | 011 |
 | BL-015 | Sibilant/breath classification (unvoiced region types) | P2 | M | todo | 010 |
 | BL-016 | Analysis caching next to take WAV | P2 | S | todo | 040 |
 | BL-017 | Real-vocal test corpus + accuracy benchmark | P0 | M | sprint | 010 |
@@ -25,19 +25,19 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 ## E2 Note editing UI
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-020 | Piano roll: notes + pitch curve + keyboard, zoom/scroll | P0 | M | review | 011 |
-| BL-021 | Select / multi-select / drag pitch (semitone snap, Alt = fine) | P0 | M | review | 020 |
-| BL-022 | Split, merge, delete (mute) notes | P0 | M | review | 021 |
-| BL-023 | Undo/redo (snapshot) | P0 | S | review | 021 |
+| BL-020 | Piano roll: notes + pitch curve + keyboard, zoom/scroll | P0 | M | done | 011 |
+| BL-021 | Select / multi-select / drag pitch (semitone snap, Alt = fine) | P0 | M | done | 020 |
+| BL-022 | Split, merge, delete (mute) notes | P0 | M | done | 021 |
+| BL-023 | Undo/redo (snapshot) | P0 | S | done | 021 |
 | BL-024 | Note resize/move in time UI | P1 | M | todo | 060 |
 | BL-025 | Context menus, marquee selection, keyboard shortcuts | P2 | M | todo | 021 |
-| BL-026 | Snap modes (chromatic / scale / off) | P1 | S | review | 031 |
+| BL-026 | Snap modes (chromatic / scale / off) | P1 | S | done | 031 |
 
 ## E3 Pitch correction
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-030 | Pitch centre correction per note (to nearest semitone, strength %) | P0 | M | review | 041 |
-| BL-031 | Scales: chromatic, major, minor, custom; key selection | P1 | M | review | 030 |
+| BL-030 | Pitch centre correction per note (to nearest semitone, strength %) | P0 | M | done | 041 |
+| BL-031 | Scales: chromatic, major, minor, custom; key selection | P1 | M | done | 030 |
 | BL-032 | Drift correction (strength %) | P1 | M | todo | 014 |
 | BL-033 | Modulation (vibrato) scaling 0–200 % | P1 | M | todo | 014 |
 | BL-034 | Automatic correction macro over selection | P1 | S | todo | 030,032 |
@@ -68,8 +68,8 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 |---|---|---|---|---|---|
 | BL-041 | Pitch marks + TD-PSOLA resynthesis with per-sample target f0 | P0 | L | done | 010 |
 | BL-070r | Background render worker + lock-free publish + playback at host position | P0 | M | done | 041 |
-| BL-071 | Incremental (dirty-range) re-render for long files | P1 | M | review | 070r |
-| BL-072 | Passthrough SNR ≥ 40 dB; grain window/mark refinement | P1 | M | review | 041 |
+| BL-071 | Incremental (dirty-range) re-render for long files | P1 | M | done | 070r |
+| BL-072 | Passthrough SNR ≥ 40 dB; grain window/mark refinement | P1 | M | done | 041 |
 
 ## E8 Workflow / host
 | ID | Story | Pri | Size | Status | Deps |
@@ -83,10 +83,17 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-073 | DAW compatibility matrix (Live, Reaper, Logic, Studio One, Cubase) | P1 | M | todo | 046 |
 | BL-075 | Cancellable analysis/render so plugin removal never force-kills the worker (QA D9) | P2 | S | todo | 070r |
 | BL-076 | Lossless double precision for note state; host without timeInSamples (QA D10) | P3 | S | todo | 046 |
-| BL-078 | Deep pitch-down (≤ −12 st) leaves short silent windows on speech | P2 | M | review | 041 |
-| BL-079 | Edit made during a rate conversion may be overwritten by converted notes (QA, by review) | P3 | S | todo | 046 |
-| BL-077 | Visual/manual UI verification of piano roll in Live 12 + Standalone | P0 | S | review | 020 |
+| BL-078 | Deep pitch-down (≤ −12 st) leaves short silent windows on speech | P2 | M | done | 041 |
+| BL-079 | Edit made during a rate conversion may be overwritten by converted notes (QA, by review) | P3 | S | done | 046 |
+| BL-077 | Visual/manual UI verification of piano roll in Standalone (Live 12 → BL-073) | P0 | S | done | 020 |
 | BL-074 | Presets / automatable global params (e.g. dry/wet, correction macros) | P2 | M | todo | 030 |
+| BL-100 | Suspected clicks in OS_VV6_105 at −7 st (1.44, 10.58, 15.15 s); listen first | P1 | S | todo | 072 |
+| BL-101 | Tremolo ≥ 10 dB splits one note; repeats more than 24 dB down are missed | P2 | M | todo | 013 |
+| BL-102 | Rough speech/rap loses syllables (spoken 7.0 → 3.2 s, Party_At 8.1 → 5.1 s covered) | P2 | M | todo | 012 |
+| BL-103 | Octave-low after a leap in reverb; wide slow vibrato splits; ±100 cents at 80 Hz loses voicing | P2 | M | todo | 012 |
+| BL-104 | Isolated 10 ms silent windows at −12 st in 14 of 96 files | P3 | S | todo | 078 |
+| BL-106 | One integration test failed once with 16 shards on 8 cores; message lost, never reproduced. Make fixed time windows in tests depend on engine state | P3 | S | todo | 002 |
+| BL-105 | Load button file dialog has no automated test; rate change during Transfer untested | P3 | S | todo | 077 |
 
 ## E9 Advanced (after monophonic parity)
 BL-090 licensing review (JUCE), BL-091 scale detection, BL-092 multitrack, BL-093 polyphonic detection, BL-094 chord analysis, BL-095 restoration tools.

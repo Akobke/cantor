@@ -40,7 +40,9 @@ frame: applied to voicing as well, it made low voices unvoiced.
 ## D-008 Notes need a clear pitch
 A note whose clearest 10 % of frames stays below 0.9 confidence (0.8 under 250 Hz) is breath or
 noise: it is removed and its audio passes through. The limit is lower for low notes because
-breath resonates in the vocal tract above ~250 Hz. Cost: some rough speech/rap syllables get no note.
+breath resonates in the vocal tract above ~250 Hz. Softer notes of ≥ 100 ms are kept too when their
+pitch is smooth: 80 % of frame-to-frame steps within 13 cents of the average step over ±4 frames
+(the average follows glides and vibrato; breath jitters around it). Cost: some rough speech/rap syllables get no note.
 
 ## D-009 Unedited phrases are copied, edits re-render one phrase
 A voiced stretch without pitch change is copied from the source. Changes are re-rendered between

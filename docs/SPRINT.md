@@ -5,13 +5,13 @@ work by interaction tests, and key/scale-aware correction. Branch `sprint-2`.
 
 | ID | Story | Result |
 |---|---|---|
-| BL-077, 020–023 | Editor seen on screen and exercised | Standalone seen on screen with a real vocal. Every mouse/key action covered by `tests/EditorUiTests.cpp`. Not yet opened in a DAW window |
+| BL-077, 020–023 | Editor seen on screen and exercised | Standalone seen on screen with a real vocal. Mouse/key actions covered by `tests/EditorUiTests.cpp`, except the Load button's file dialog (QA broke 17 actions on purpose: 17 caught). **Not yet opened in a DAW window** → BL-073 |
 | BL-012 | Octave errors, breath notes | Viterbi pitch path; unclear notes rejected. Trade-off: less coverage on rap/speech |
-| BL-013 | Repeated same-pitch notes | Split at ≥ 8 dB level dips |
+| BL-013 | Repeated same-pitch notes | Split at ≥ 10 dB level dips |
 | BL-030, 031, 026 | Correction and dragging follow key/scale (chromatic, major, minor, custom) | Saved with the project |
 | BL-014 | Vibrato rate/depth and drift per note | Shown when one note is selected |
 | BL-072, 078 | Exact unedited phrases; no holes at −12 st | Unedited phrases are copied from the source |
-| BL-071 | Re-render only changed phrases | Tested equal to a full render |
+| BL-071 | Re-render only changed phrases | Equal to a full render in 16,160 random edits (QA) |
 
 Defects found by looking at and testing the editor, all fixed: status text had no room; strength
 slider unlabelled; notes jammed against the top when the window is reopened on an existing take;
@@ -19,7 +19,39 @@ ruler click did not move the playhead; Play did nothing after reaching the end; 
 non-neighbouring notes left overlaps; gestures without a change created empty undo steps;
 constant idle repainting; a click could not narrow a multi-selection.
 
-<!-- QA -->
+### QA defect log
+| Defect | Severity | Result |
+|---|---|---|
+| S1 edit applied to a newly loaded take | P1 | fixed, verified |
+| S2 soft/breathy notes dropped, also with wide vibrato | P1 → P2 | fixed, verified: 95–100 % covered at 8 and 6 dB HNR, except ±100 cents at 660 Hz with 6 dB (33–66 %). Cost: slightly more false notes on narrow, high resonant noise |
+| S3 phrase sounded different depending on edits elsewhere | P2 | fixed, verified |
+| S4 over-splitting in reverb tails and tremolo | P2 | fixed, verified; tremolo ≥ 10 dB still splits → BL-101 |
+| S5 false notes with DC offset | P2 | fixed, verified |
+| N1 edit lost around a sample-rate change | P3 | fixed, verified (also closes BL-079) |
+| N2 edit before a failed load shown but not heard | P3 | fixed, verified |
+| N3 takes never shown left their files behind | P3 | fixed, verified: no file in use ever deleted |
+| N4 saving before a restored take has loaded, or while its file is missing, lost the take and its edits (older code) | P1 | fixed, verified |
+| D1–D4 from the N4 fix: the wrong state saved after two quick restores, a missing take restored over a shown one, a failed load, or an empty state | P2–P3 | fixed, verified: every load, recording and restore is numbered; a restore replaces what is shown; saving is consistent from any thread |
+| D5 a recording ended just before a load or restore merged into the next recording | P2 | fixed, verified (every order of recording, load and restore) |
+| D6, D7 a drag or slider gesture spanning a restore changed the restored take | P3 | fixed, verified: a gesture ends when its take is replaced |
+
+Final state: ctest 19/19 in 7 QA runs plus mine. One unexplained failure once, with 16 shards on
+8 cores, never reproduced → BL-106.
+
+### Retrospective
+- Worked: QA attacking fixes rather than confirming them found the worst bug (N4) while checking a
+  different one. Breaking the editor on purpose showed which UI tests proved nothing.
+- Problems: several claims were stated more strongly than measured and had to be corrected. Tests
+  shared the user's Takes folder and recognised files by size, so parallel shards deleted each
+  other's files; each test process now has a private folder. Fixed sleeps failed under load.
+- QA rounds kept finding defects in the previous round's fixes (N4 → D1–D4 → D5). State handling
+  was redesigned once around numbered requests, after which QA found nothing new.
+- Debt: no cancellation (BL-075), no DAW session yet, nobody has listened to the output.
+
+### Proposed Sprint 3 — In the DAW, then timing
+1. BL-073: load, transfer, edit, save and reopen in Ableton Live 12; listening check with the user.
+2. BL-100: the three suspected clicks, then whatever listening turns up.
+3. Timing: move and stretch notes in the editor and render.
 
 ---
 

@@ -61,3 +61,11 @@ the original rate, preserving transients. Formant *shifting* (M6) is grain resam
 Plugin state = XML (JUCE ValueTree) with format version, note edits and a reference to the
 captured audio saved as a WAV in `~/Library/Application Support/Cantor/Takes/<uuid>.wav`.
 Analysis is recomputed or cached alongside the WAV.
+
+## Take requests and saved state (Sprint 2)
+Every load, recording and restore gets an increasing generation; a take carries it, also through
+rate conversions. A restore clears what is shown and anything older still loading. Until the
+restored take is shown, saving writes the restored state unchanged (so a slow load, a missing file
+or an early save loses nothing). A recording and a load pending together are handled older first.
+Writes to the shown take, notes and restored state share one lock with `getStateInformation`.
+Gestures belong to the take they began on.
