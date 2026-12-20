@@ -3,7 +3,7 @@
 ## Modules
 | Module | Location | Responsibility |
 |---|---|---|
-| Pitch detection | `core/PitchDetector` | Frame-wise f0 (YIN + parabolic interpolation), voicing confidence, RMS. |
+| Pitch detection | `core/PitchDetector` | f0 (YIN dips as candidates, Viterbi path across frames), voicing confidence, RMS. |
 | Note segmentation | `core/NoteSegmenter` | Pitch track → notes (voiced regions split at stable pitch changes). |
 | Pitch marks | `core/PitchMarks` | Pitch-synchronous epochs (one per glottal period) used by resynthesis. |
 | Note model / edits | `core/NoteModel`, `core/EditHistory` | Notes + per-note edit parameters; snapshot undo/redo. |

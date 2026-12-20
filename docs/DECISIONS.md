@@ -30,3 +30,18 @@ host. The core is ARA-ready (D-002). ARA2 is Milestone 7 (BL-070).
 ## D-006 Snapshot undo
 Edit history stores full copies of the note list (notes are small: a 4-minute vocal is
 ~500 notes × <100 bytes). Simpler and more robust than inverse commands.
+
+## D-007 Viterbi path over YIN dips (replaces frame-wise picking, updates D-004)
+Every dip of the normalised difference is a candidate; the path trades aperiodicity against
+octave jumps and voicing changes. Simpler than full pYIN (no threshold distribution) and
+removed all octave jumps on the corpus. The long-period cost only ranks candidates within a
+frame: applied to voicing as well, it made low voices unvoiced.
+
+## D-008 Notes need a clear pitch
+A note whose clearest 10 % of frames stays below 0.9 confidence (0.8 under 250 Hz) is breath or
+noise: it is removed and its audio passes through. The limit is lower for low notes because
+breath resonates in the vocal tract above ~250 Hz. Cost: some rough speech/rap syllables get no note.
+
+## D-009 Unedited phrases are copied, edits re-render one phrase
+A voiced stretch without pitch change is copied from the source. Changes are re-rendered between
+unvoiced gaps (≥ 60 ms), where pitch-synchronous grains have no history to carry over.

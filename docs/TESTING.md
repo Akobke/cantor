@@ -7,8 +7,10 @@
 | Plugin integration | Processor driven headless with a fake playhead: transfer → analyse → playback → edit → undo → state round trip | `tests/qa_*.cpp` (QA-owned) |
 | Real-vocal benchmark | Identity SNR, pitch-shift accuracy, speed on real recordings | `cantor_cli bench <dir>` |
 | DAW | Manual checklist below | — |
+| Editor interaction | Mouse/key events on the real editor; PNGs with `CANTOR_UI_SNAPSHOTS=<dir>` (and `CANTOR_UI_VOCAL=<file>`) | `tests/EditorUiTests.cpp` |
 
-Run: `cmake --build build && ctest --test-dir build --output-on-failure`
+Run: `cmake --build build && ctest --test-dir build -j6 --output-on-failure` (~7 s; the integration
+suite is split into four shards). AU check: `auval -v aufx Cnt1 Hapy`.
 
 ## Synthetic signals (`tests/Signals.h`)
 Additive harmonic "voice" following any f0 curve with a fixed vowel-like spectral envelope
@@ -22,18 +24,21 @@ chops, harmonies). Most are "wet" (reverb): reverb tails keep the original pitch
 measured shift error. TODO: add dry, permissively-licensed recordings (breathy, falsetto,
 low male, fast runs) to a `test-audio/` folder (git-ignored) and list them here.
 
-`cantor_cli bench` columns: `id-SNR` = unedited render vs source (dB); `+3st err` / `-5st err`
-= median over notes ≥100 ms of |re-detected centre − target| in cents; `x-rt` = realtime
-factor of the whole bench (analysis + 3 renders + 2 re-analyses).
+`tools/bench.sh <folder> [tests/corpus.txt]` measures many files in parallel (14-file corpus: a few
+seconds; all ~96: 30 s). Columns: `jumps` = leaps > 5 st between neighbouring frames; `id-dB` =
+unedited render vs source; `grain` = the same with a 0.0002-cent shift, so it exercises PSOLA
+(`id-dB` does not: unedited phrases are copied); `±12/±5 c` = median over notes ≥ 100 ms of
+|re-detected centre − target| in cents; `hole±` = 10 ms windows lost at ±12 st; `x-rt` = realtime
+factor of the whole bench. Vocoders, choirs and chopped stacks are not monophonic and can fail.
 
 ## Quality bars
-| Metric | Bar | Sprint 1 result |
+| Metric | Bar | Latest result |
 |---|---|---|
 | f0 gross error (synthetic 80–800 Hz, 44.1/48/96 k) | < 2 % | 0 % |
 | f0 median error (synthetic) | < 5 cents | pass |
-| Identity render | ≥ 60 dB synthetic; ≥ 40 dB real | ~152 dB (bit-exact) on 6 real vocals |
+| Identity render | ≥ 60 dB synthetic; ≥ 40 dB real | ≥ 152 dB on all 96 (Sprint 1: 10 of 12; breathy 39 dB, speech 37.5 dB) |
 | Shift accuracy synthetic ±1…12 st | ±5 cents | pass |
-| Shift accuracy real (wet) vocals | ≤ 10 cents median | 1.9–8.6 cents |
+| Shift accuracy real (wet) vocals | ≤ 10 cents median | medians over 96 files: +12 2.8, +5 2.8, −5 4.0, −12 8.2. Over the bar on the corpus: speech (up to 27), rap (up to 23), one wet ad-lib at −12 (30) |
 | Formant envelope distance after +5 st | < 0.5 × resampling baseline | pass |
 | Max sample step after shift | ≤ 1.5 × source × pitch ratio | pass |
 
