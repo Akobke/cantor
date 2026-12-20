@@ -203,7 +203,17 @@ void CantorAudioProcessor::timerCallback()
     {
         take = result->take;
         notes = std::move (result->notes);
-        history.clear();
+        if (result->rateRatio > 0.0)
+            history.transform ([ratio = result->rateRatio] (cantor::NoteList& snapshot)
+            {
+                for (auto& n : snapshot)
+                {
+                    n.start = (int64_t) std::llround ((double) n.start * ratio);
+                    n.end = (int64_t) std::llround ((double) n.end * ratio);
+                }
+            });
+        else
+            history.clear();
         sendChangeMessage();
     }
 

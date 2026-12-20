@@ -59,6 +59,7 @@ public:
     {
         std::shared_ptr<const TakeData> take;
         cantor::NoteList notes;
+        double rateRatio = 0.0; // > 0: same take converted to a new rate (scale, keep history)
     };
     /** Polled from the message thread: a newly analysed take, if any. */
     std::optional<Result> popResult();
@@ -71,7 +72,7 @@ private:
     void run() override;
     void drainCapture();
     void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
-                    std::optional<cantor::NoteList> notes, bool persist);
+                    std::optional<cantor::NoteList> notes, bool persist, double rateRatio = 0.0);
     void conformToRate();
     void renderNow (const cantor::NoteList& notes);
     void publish (std::unique_ptr<RenderedTake> take);
@@ -79,6 +80,7 @@ private:
     void setStatus (const juce::String& s);
 
     std::atomic<double> sampleRate { 44100.0 };
+    std::atomic<bool> prepared { false }; // loads wait for the real processing rate
 
     // Capture ring (audio thread writes, worker reads). captureLock guards resizing against
     // draining; both happen off the audio thread.

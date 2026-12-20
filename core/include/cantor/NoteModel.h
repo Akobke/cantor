@@ -67,6 +67,14 @@ public:
     bool undo (NoteList& current);
     bool redo (NoteList& current);
     void clear() { undoStack.clear(); redoStack.clear(); }
+    /** Applies `fn` to every stored snapshot (e.g. converting positions to a new rate). */
+    template <typename Fn>
+    void transform (Fn&& fn)
+    {
+        for (auto* stack : { &undoStack, &redoStack })
+            for (auto& snapshot : *stack)
+                fn (snapshot);
+    }
 
 private:
     static constexpr size_t maxDepth = 500;

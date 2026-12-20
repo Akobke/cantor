@@ -340,6 +340,16 @@ void fullWorkflow (double sr, int channels, const juce::String& genKind)
             CHECK_MSG (t->sampleRate == sr && (juce::int64) t->audio.size() == len,
                        "%s: restore-before-prepare take is %.0f Hz / %zu samples, host runs %.0f Hz / %lld samples",
                        tag.toRawUTF8(), t->sampleRate, t->audio.size(), sr, (long long) len);
+            CHECK_MSG (t->timelineStart == t0, "%s: restore-before-prepare timelineStart %lld want %lld", tag.toRawUTF8(), (long long) t->timelineStart, (long long) t0);
+            bool close = r.getNotes().size() == p.getNotes().size();
+            for (size_t i = 0; close && i < r.getNotes().size(); ++i)
+                close = std::llabs (r.getNotes()[i].start - p.getNotes()[i].start) <= 1 && std::llabs (r.getNotes()[i].end - p.getNotes()[i].end) <= 1
+                     && r.getNotes()[i].pitchShift == p.getNotes()[i].pitchShift;
+            CHECK_MSG (close, "%s: restore-before-prepare notes/edits differ", tag.toRawUTF8());
+            CHECK_MSG (waitForPlayback (r, h3, t0, expectedRender (*t, r.getNotes())), "%s: restore-before-prepare playback differs", tag.toRawUTF8());
+            const auto out = run (r, h3, t0, len, [] (int, juce::int64) { return 0.0f; }, makeGen ("var"));
+            CHECK_MSG (signals::snrDb (edited, out[0]) > 30.0, "%s: restore-before-prepare output vs original edited render SNR %.1f dB",
+                       tag.toRawUTF8(), signals::snrDb (edited, out[0]));
         }
     }
 }
@@ -403,22 +413,38 @@ TEST ("edge: block larger than prepared size during transfer")
 
 TEST ("edge: capture FIFO overflow keeps take aligned or reports it")
 {
-    // Faster-than-real-time feed of 8 s (ring holds 4 s) simulates a stalled worker.
+    // Faster-than-real-time feed of 40 s (ring holds 30 s) simulates a stalled worker.
+    const int total = 40 * 44100;
     FakeHead head;
     Proc p;
     setup (p, head, 44100.0, 1, 2048);
-    const Input in = [] (int, juce::int64 t) { return 0.3f * (float) std::sin (2 * M_PI * 220.0 * (double) t / 44100.0); };
+    const juce::int64 t0 = 5000;
+    const Input in = [] (int, juce::int64 t) { return 0.3f * (float) std::sin (2 * M_PI * 220.0 * (double) t / 44100.0) + 1e-6f * (float) (t % 1000); };
     p.setTransferArmed (true);
-    run (p, head, 0, 8 * 44100, in, makeGen ("2048"));
-    run (p, head, 8 * 44100, 256, in, makeGen ("32"), false);
-    const bool gotTake = waitForTake (p);
+    run (p, head, t0, total, in, makeGen ("2048"));
+    run (p, head, t0 + total, 256, in, makeGen ("32"), false);
+    const bool gotTake = waitForTake (p, 60000);
     rememberTake (p);
     const auto status = p.getStatus();
-    if (gotTake && p.getTake()->audio.size() != (size_t) (8 * 44100))
+    CHECK (gotTake);
+    if (gotTake && p.getTake()->audio.size() != (size_t) total)
     {
+        const auto& t = *p.getTake();
         CHECK_MSG (status.contains ("overflow"), "audio lost but status '%s'", status.toRawUTF8());
-        CHECK_MSG (false, "overflow: take has %zu of %d samples, later audio is shifted earlier on the timeline",
-                   p.getTake()->audio.size(), 8 * 44100);
+        CHECK (! p.isTransferArmed());
+        // What was kept must be a contiguous prefix at the right timeline position.
+        float d = 0.0f;
+        size_t firstBad = SIZE_MAX;
+        for (size_t i = 0; i < t.audio.size(); ++i)
+        {
+            const float e = std::abs (t.audio[i] - in (0, t.timelineStart + (juce::int64) i));
+            if (e >= 1e-6f && firstBad == SIZE_MAX) firstBad = i;
+            d = std::max (d, e);
+        }
+        if (firstBad != SIZE_MAX)
+            std::printf ("      first mismatch at sample %zu (%.3f s); take %zu samples\n", firstBad, (double) firstBad / 44100.0, t.audio.size());
+        CHECK_MSG (t.timelineStart == t0 && d < 1e-6f, "overflow take misaligned: start %lld, max diff %g over %zu samples",
+                   (long long) t.timelineStart, d, t.audio.size());
     }
 }
 
@@ -503,12 +529,35 @@ TEST ("edge: sample-rate change after a take is recorded")
     const auto src = melody (44100.0);
     CHECK (transfer (p, head, src, 0, "var"));
     rememberTake (p);
-    p.prepareToPlay (48000.0, 512);
+    const auto notes44 = p.getNotes();
+    CHECK (p.applyEdit ([] (cantor::NoteList& n) { n[1].pitchShift = 2.0; return true; }));
+    pump (300);
     p.setRateAndBufferSizeDetails (48000.0, 512);
-    pump (500);
+    p.prepareToPlay (48000.0, 512);
+    for (int waited = 0; waited < 15000 && p.getTake() != nullptr && p.getTake()->sampleRate != 48000.0; waited += 20)
+        pump (20);
     if (auto* t = p.getTake())
+    {
         CHECK_MSG (t->sampleRate == 48000.0, "after host rate change to 48 kHz the take is still %.0f Hz and plays %.2f%% off-speed",
                    t->sampleRate, 100.0 * (48000.0 / t->sampleRate - 1.0));
+        CHECK_MSG (std::abs ((double) t->audio.size() - (double) src.size() * 48000.0 / 44100.0) < 2.0, "converted length %zu", t->audio.size());
+        CHECK (t->timelineStart == 0);
+        const auto& n = p.getNotes();
+        CHECK_MSG (n.size() == notes44.size() && n.size() == 3, "%zu notes after conversion", n.size());
+        if (n.size() == 3)
+        {
+            CHECK_MSG (n[1].pitchShift == 2.0, "edit lost on rate change (shift %g)", n[1].pitchShift);
+            CHECK_MSG (std::abs ((double) n[1].start - (double) notes44[1].start * 48000.0 / 44100.0) <= 1.0, "note start not scaled");
+        }
+        CHECK_MSG (p.canUndo(), "undo history lost on host rate change");
+        CHECK (waitForPlayback (p, head, 0, expectedRender (*t, p.getNotes())));
+        const auto out = run (p, head, 0, (juce::int64) t->audio.size(), [] (int, juce::int64) { return 0.0f; }, makeGen ("var"));
+        if (n.size() == 3)
+        {
+            const double got = centreOf (out[0], 48000.0, n[1]);
+            CHECK_MSG (std::abs (got - (n[1].originalPitch + 2.0)) < 0.05, "after conversion edited note at %.3f want %.3f", got, n[1].originalPitch + 2.0);
+        }
+    }
 }
 
 int main (int argc, char** argv)

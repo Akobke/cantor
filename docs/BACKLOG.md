@@ -15,7 +15,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 |---|---|---|---|---|---|
 | BL-010 | YIN f0 detector with confidence + RMS | P0 | M | sprint | 002 |
 | BL-011 | Note segmentation (voiced regions, split at stable pitch change) | P0 | M | sprint | 010 |
-| BL-012 | pYIN/HMM smoothing to kill octave errors | P1 | M | todo | 010 |
+| BL-012 | pYIN/HMM smoothing to kill octave errors; breath/fricatives detected as notes (QA D7: 28 false notes on breathy file, octave errors on speech) | P0 | M | todo | 010 |
 | BL-013 | Onset detection from energy/spectral flux for repeated same-pitch notes | P1 | M | todo | 011 |
 | BL-014 | Vibrato & drift detection per note (rate, depth, drift curve) | P1 | M | todo | 011 |
 | BL-015 | Sibilant/breath classification (unvoiced region types) | P2 | M | todo | 010 |
@@ -81,6 +81,9 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-048 | Multiple takes per instance (append transfers) | P1 | M | todo | 040 |
 | BL-070 | ARA2 integration (JUCE ARA wrapper) — needs ARA SDK, ARA-capable DAW for testing | P1 | L | todo | 070r |
 | BL-073 | DAW compatibility matrix (Live, Reaper, Logic, Studio One, Cubase) | P1 | M | todo | 046 |
+| BL-075 | Cancellable analysis/render so plugin removal never force-kills the worker (QA D9) | P2 | S | todo | 070r |
+| BL-076 | Lossless double precision for note state; host without timeInSamples (QA D10) | P3 | S | todo | 046 |
+| BL-077 | Visual/manual UI verification of piano roll in Live 12 + Standalone | P0 | S | todo | 020 |
 | BL-074 | Presets / automatable global params (e.g. dry/wet, correction macros) | P2 | M | todo | 030 |
 
 ## E9 Advanced (after monophonic parity)

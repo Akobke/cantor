@@ -88,7 +88,8 @@ juce::File TakeEngine::takesFolder()
 void TakeEngine::prepare (double newSampleRate)
 {
     // The audio thread is stopped during prepareToPlay, so the ring can be resized here.
-    const bool changed = std::abs (sampleRate.exchange (newSampleRate) - newSampleRate) > 1e-6;
+    const bool changed = std::abs (sampleRate.exchange (newSampleRate) - newSampleRate) > 1e-6 && prepared.load();
+    prepared.store (true);
     {
         std::lock_guard<std::mutex> l (captureLock);
         const int size = (int) (captureRingSeconds * newSampleRate);
@@ -113,9 +114,11 @@ bool TakeEngine::pushCapture (const float* mono, int numSamples) noexcept
     if (! capturing.load())
         return true;
 
-    const auto scope = captureFifo.write (numSamples);
-    if (scope.blockSize1 + scope.blockSize2 < numSamples)
+    // Check first: a partial scoped write would still commit stale ring data.
+    if (captureFifo.getFreeSpace() < numSamples)
         return false;
+
+    const auto scope = captureFifo.write (numSamples);
 
     std::copy (mono, mono + scope.blockSize1, captureRing.data() + scope.startIndex1);
     std::copy (mono + scope.blockSize1, mono + numSamples, captureRing.data() + scope.startIndex2);
@@ -140,7 +143,10 @@ void TakeEngine::beginCapture()
         std::lock_guard<std::mutex> l (jobLock);
         pending.finishCaptureAt.reset();
     }
-    captureFifo.reset();
+    {
+        std::lock_guard<std::mutex> l (captureLock);
+        captureFifo.reset();
+    }
     capturing.store (true);
     setStatus ("Transfer: recording...");
 }
@@ -206,6 +212,19 @@ void TakeEngine::run()
             std::lock_guard<std::mutex> l (jobLock);
             job = std::move (pending);
             pending = {};
+
+            // State restored before prepareToPlay: keep the load until the rate is known so
+            // the take is converted once, from the saved rate.
+            if (job.loadFile && ! prepared.load())
+            {
+                pending.loadFile = std::move (job.loadFile);
+                pending.loadTimelineStart = job.loadTimelineStart;
+                pending.loadNotes = std::move (job.loadNotes);
+                pending.loadPersist = job.loadPersist;
+                pending.loadNotesRate = job.loadNotesRate;
+                job.loadFile.reset();
+                job.render.reset();
+            }
         }
 
         // A render requested alongside a new take refers to the previous take's notes.
@@ -290,7 +309,7 @@ void TakeEngine::conformToRate()
     const double ratio = rate / take->sampleRate;
     setSource (std::move (audio), rate,
                (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
-               scaleNotes (lastNotes, ratio), false);
+               scaleNotes (lastNotes, ratio), false, ratio);
 }
 
 void TakeEngine::drainCapture()
@@ -306,7 +325,7 @@ void TakeEngine::drainCapture()
 }
 
 void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timelineStart, juce::File file,
-                            std::optional<cantor::NoteList> notes, bool persist)
+                            std::optional<cantor::NoteList> notes, bool persist, double rateRatio)
 {
     busy.store (true);
     setStatus ("Analysing...");
@@ -326,7 +345,7 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
 
     {
         std::lock_guard<std::mutex> l (resultLock);
-        result = Result { data, finalNotes };
+        result = Result { data, finalNotes, rateRatio };
     }
 
     renderNow (finalNotes);
