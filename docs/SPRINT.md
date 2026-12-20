@@ -16,7 +16,7 @@ listened to and accepted; then timing edits. Branch `sprint-3`.
 | 1. Scans and loads | VST3 and AU listed under HappyAccidents; VST3 loads on an audio track |
 | 2. Transfer | 16 s dry vocal → 38 notes; take ended at Live's loop wrap as designed; playhead follows transport |
 | 3. Drag a note | E4 → F#4 in the plug-in window; user listened: **clean** |
-| 4. Save / reopen | Saved state read from the `.als`: take file, 38 notes, both edits exact. Reopen loads; editor view after reopen not yet confirmed |
+| 4. Save / reopen | Saved state read from the `.als`: take file, 38 notes, both edits exact. Reopened: user confirmed both edits shown |
 | 5. Buffer size change | not yet |
 | 6. Loop/jump during Transfer | loop wrap ended the take cleanly (step 2) |
 
