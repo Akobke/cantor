@@ -5,7 +5,7 @@ listened to and accepted; then timing edits. Branch `sprint-3`.
 
 | ID | Story | Acceptance |
 |---|---|---|
-| BL-073 | Live 12 session: scan, insert on a vocal track, Transfer, edit, save, reopen | Every step of the DAW checklist in `docs/TESTING.md` done in Live and recorded here, with what failed |
+| BL-073 | Live 12 session: scan, insert on a vocal track, Transfer, edit, save, reopen | Every step of the DAW checklist in `docs/TESTING.md` done in Live and recorded here, with what failed | **Done: all six steps pass.**
 | BL-100 | Suspected clicks at −7 st, then whatever the listening check finds | User listens to unedited, ±small and ±large shifts on 3 vocals; every audible problem logged and fixed or backlogged |
 | BL-107 | CI on macOS and Windows | Done before the sprint: `.github/workflows/build.yml` |
 | Timing | Move and stretch notes (planned after the Live session) | Defined once the Live findings are in |
@@ -17,7 +17,7 @@ listened to and accepted; then timing edits. Branch `sprint-3`.
 | 2. Transfer | 16 s dry vocal → 38 notes; take ended at Live's loop wrap as designed; playhead follows transport |
 | 3. Drag a note | E4 → F#4 in the plug-in window; user listened: **clean** |
 | 4. Save / reopen | Saved state read from the `.als`: take file, 38 notes, both edits exact. Reopened: user confirmed both edits shown |
-| 5. Buffer size change | not yet |
+| 5. Buffer size change | Changed during playback (512 ↔ 128): user heard no clicks or dropouts |
 | 6. Loop/jump during Transfer | loop wrap ended the take cleanly (step 2) |
 
 Tooling note: Live ignores background clicks in its browser and save dialog; the user placed the
