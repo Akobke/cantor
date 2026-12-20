@@ -162,8 +162,7 @@ void TakeEngine::finishCapture (int64_t timelineStart, uint64_t generation)
     capturing.store (false);
     std::lock_guard<std::mutex> l (jobLock);
     pending.finishCaptureAt = timelineStart;
-    pending.loadFile.reset();
-    pending.generation = generation;
+    pending.captureGeneration = generation;
     notify();
 }
 
@@ -171,8 +170,7 @@ void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::o
                            uint64_t generation, double notesSampleRate)
 {
     std::lock_guard<std::mutex> l (jobLock);
-    pending.finishCaptureAt.reset();
-    pending.generation = generation;
+    pending.loadGeneration = generation;
     pending.loadFile = file;
     pending.loadNotesRate = notesSampleRate;
     pending.loadTimelineStart = timelineStart;
@@ -181,11 +179,15 @@ void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::o
     notify();
 }
 
-void TakeEngine::clear()
+void TakeEngine::clear (uint64_t generation)
 {
     std::lock_guard<std::mutex> l (jobLock);
-    pending = {};
+    Job next; // a recording that has ended is still taken out of the capture buffer and saved
+    next.finishCaptureAt = pending.finishCaptureAt;
+    next.captureGeneration = pending.captureGeneration;
+    pending = std::move (next);
     pending.clear = true;
+    pending.clearGeneration = generation;
     notify();
 }
 
@@ -239,7 +241,7 @@ void TakeEngine::run()
                 pending.loadTimelineStart = job.loadTimelineStart;
                 pending.loadNotes = std::move (job.loadNotes);
                 pending.loadPersist = job.loadPersist;
-                pending.generation = job.generation;
+                pending.loadGeneration = job.loadGeneration;
                 pending.loadNotesRate = job.loadNotesRate;
                 job.loadFile.reset();
                 job.render.reset();
@@ -261,13 +263,20 @@ void TakeEngine::run()
             setStatus ({});
         }
 
-        sourceGeneration = job.generation;
-        if (job.finishCaptureAt)
+        // A recording and a load may both be pending: the older is handled first so the newer is
+        // shown, and a recording never stays behind in the capture buffer.
+        const auto finishCapture = [&]
         {
+            sourceGeneration = job.captureGeneration;
             drainCapture();
             auto audio = std::move (captureBuffer);
             captureBuffer.clear();
-            if (! audio.empty())
+            if (! audio.empty() && job.captureGeneration < job.clearGeneration)
+            {
+                // Ended before a restore replaced everything: kept on disk, never shown or played.
+                writeWav (takesFolder().getChildFile (juce::Uuid().toString() + ".wav"), audio, sampleRate.load());
+            }
+            else if (! audio.empty())
             {
                 auto file = takesFolder().getChildFile (juce::Uuid().toString() + ".wav");
                 setSource (std::move (audio), sampleRate.load(), *job.finishCaptureAt, file, std::nullopt, true, {}, true);
@@ -276,10 +285,10 @@ void TakeEngine::run()
             {
                 setStatus ("Transfer: nothing was recorded");
             }
-        }
-
-        if (job.loadFile)
+        };
+        const auto loadFile = [&]
         {
+            sourceGeneration = job.loadGeneration;
             double fileRate = sampleRate;
             setStatus ("Loading " + job.loadFile->getFileName() + "...");
             auto audio = readMono (*job.loadFile, fileRate);
@@ -304,7 +313,11 @@ void TakeEngine::run()
                 setSource (std::move (audio), rate, (int64_t) std::llround ((double) job.loadTimelineStart * ratio), file,
                            std::move (job.loadNotes), job.loadPersist);
             }
-        }
+        };
+        const bool loadIsNewer = job.loadFile && (! job.finishCaptureAt || job.loadGeneration > job.captureGeneration);
+        if (job.finishCaptureAt && loadIsNewer) finishCapture();
+        if (job.loadFile) loadFile();
+        if (job.finishCaptureAt && ! loadIsNewer) finishCapture();
 
         if (job.conform && ! job.loadFile && ! job.finishCaptureAt)
             conformToRate();

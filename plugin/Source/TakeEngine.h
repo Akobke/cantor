@@ -56,7 +56,7 @@ public:
     void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
                    uint64_t generation, double notesSampleRate = 0.0);
     /** Drops the current take, any take still loading and any unread result: audio passes through. */
-    void clear();
+    void clear (uint64_t generation);
     /** `forTake` is the take the notes belong to; the request is dropped if another take has
         replaced it by the time it is handled. */
     void requestRender (const cantor::NoteList& notes, std::shared_ptr<const TakeData> forTake);
@@ -102,7 +102,8 @@ private:
     struct Job
     {
         bool clear = false;
-        uint64_t generation = 0; // of the capture or load
+        uint64_t clearGeneration = 0;
+        uint64_t captureGeneration = 0, loadGeneration = 0; // the newer of the two is shown
         std::optional<int64_t> finishCaptureAt;
         std::optional<juce::File> loadFile;
         int64_t loadTimelineStart = 0;

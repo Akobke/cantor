@@ -84,6 +84,7 @@ private:
     cantor::EditHistory history;
     juce::String lastStatus;
     std::optional<cantor::NoteList> gestureStart;
+    std::optional<juce::Uuid> gestureTake; // take the current gesture started on; its changes are refused on any other
 
     // Every load, recording and restore is numbered. Takes from before the latest restore are
     // never shown or saved. A restored state whose take has not been shown (slow load, missing

@@ -1428,6 +1428,209 @@ TEST ("qa4: saving on another thread while takes are swapped")
     file.deleteFile();
 }
 
+namespace
+{
+std::vector<float> tone (double hz, double seconds)
+{
+    return signals::voice (44100.0, seconds, [hz, seconds] (double t) { return t < 0.1 || t > seconds - 0.1 ? 0.0 : hz; });
+}
+
+/** Plays `src` from t0 with transfer armed and stops the host; does not wait for the take. */
+void record (Proc& p, FakeHead& head, const std::vector<float>& src, juce::int64 t0)
+{
+    const Input in = [&] (int, juce::int64 t) { const auto i = t - t0; return i >= 0 && i < (juce::int64) src.size() ? src[(size_t) i] : 0.0f; };
+    p.setTransferArmed (true);
+    run (p, head, t0 - 512, 512, in, makeGen ("2048"), false);
+    run (p, head, t0, (juce::int64) src.size(), in, makeGen ("2048"), true);
+    run (p, head, t0 + (juce::int64) src.size(), 256, in, makeGen ("2048"), false);
+}
+}
+
+TEST ("qa5: a load or restore right after a recording ends does not merge it into the next recording")
+{
+    const auto file = melodyFile (2.0, 0.0);
+    const auto state = projectWith (file, 2.0);
+    const auto x = tone (220.0, 1.0), y = tone (330.0, 1.5);
+    int merged = 0, runs = 0, recordingLost = 0;
+    for (int action = 0; action < 2; ++action)
+        for (int d = 0; d <= 60; d += 4, ++runs)
+        {
+            FakeHead head;
+            Proc p;
+            setup (p, head, 44100.0, 1, 2048);
+            record (p, head, x, 0);
+            if (d > 0) pump (d);
+            if (action == 0) p.loadAudioFile (file); else restore (p, state);
+            settle (p, 44100.0);
+            bool sawRecording = false;
+            for (int i = 0; i < 20; ++i) { pump (20); sawRecording = sawRecording || (p.getTake() != nullptr && p.getTake()->audio.size() == x.size()); }
+            recordingLost += ! sawRecording && p.getTake() != nullptr && p.getTake()->audio.size() != x.size() && action == 0 && d < 60;
+            record (p, head, y, 500000);
+            for (int i = 0; i < 300 && (p.getTake() == nullptr || p.getTake()->timelineStart != 500000); ++i) pump (20);
+            rememberTake (p);
+            const auto* t = p.getTake();
+            const bool ok = t != nullptr && t->timelineStart == 500000 && t->audio.size() == y.size() && maxDiff (t->audio, y) < 1e-6f;
+            if (! ok)
+            {
+                ++merged;
+                std::printf ("    %s after %d ms: next take %zu samples (want %zu) at %lld\n", action == 0 ? "load" : "restore", d, t != nullptr ? t->audio.size() : 0,
+                             y.size(), t != nullptr ? (long long) t->timelineStart : -1LL);
+            }
+        }
+    std::printf ("    %d runs; loads that made the just-finished recording vanish: %d\n", runs, recordingLost);
+    CHECK_MSG (merged == 0, "%d of %d next recordings contain audio from the one before", merged, runs);
+    file.deleteFile();
+}
+
+TEST ("qa5: a restore while recording")
+{
+    const auto file = melodyFile (2.0, 0.0);
+    const auto state = projectWith (file, 2.0);
+    const auto x = tone (220.0, 1.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    const Input in = [&] (int, juce::int64 t) { return t >= 0 && t < (juce::int64) x.size() ? x[(size_t) t] : 0.0f; };
+    p.setTransferArmed (true);
+    run (p, head, -512, 512, in, makeGen ("2048"), false);
+    run (p, head, 0, 20000, in, makeGen ("2048"), true);
+    restore (p, state);
+    run (p, head, 20000, (juce::int64) x.size() - 20000, in, makeGen ("2048"), true);
+    run (p, head, (juce::int64) x.size(), 256, in, makeGen ("2048"), false);
+    settle (p, 44100.0);
+    pump (500);
+    rememberTake (p);
+    const auto* t = p.getTake();
+    std::printf ("    after the restore and the recording: %s shown, save holds %s\n",
+                 t == nullptr ? "nothing" : (t->audio.size() == x.size() ? "the recording" : "the restored take"),
+                 stateFile (save (p)) == stateFile (state) ? "the restored state" : "something else");
+    CHECK_MSG (t != nullptr && (t->audio.size() == x.size() ? stateFile (save (p)) == t->file : sameTake (save (p), state)), "shown and saved differ");
+    file.deleteFile();
+}
+
+TEST ("qa5: restore during a gesture, drag, undo")
+{
+    const auto file = melodyFile (4.0, 0.0), other = melodyFile (6.0, 3.0);
+    const auto state = projectWith (other, 1.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 4.0); }));
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    editor->setVisible (true);
+    NoteEditor* roll = nullptr;
+    for (auto* c : editor->getChildren())
+        if (auto* r = dynamic_cast<NoteEditor*> (c)) roll = r;
+    pump (200);
+    if (roll == nullptr || p.getNotes().size() < 2) { CHECK (false); return; }
+    const auto down = roll->noteBounds (p.getNotes()[1]).getCentre();
+    const auto event = [&] (float dy)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), down.translated (0.0f, dy), juce::ModifierKeys::leftButtonModifier,
+                                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, roll, roll, now, down, now, 1, dy != 0.0f);
+    };
+    roll->mouseDown (event (0.0f));
+    roll->mouseDrag (event (-40.0f));
+    const auto stale = p.getNotes();
+    restore (p, state);
+    roll->mouseDrag (event (-50.0f)); // before the timer has run
+    pump (60);
+    roll->mouseDrag (event (-60.0f)); // nothing shown
+    for (int i = 0; i < 300 && p.getTake() == nullptr; ++i) pump (20);
+    rememberTake (p);
+    roll->mouseDrag (event (-80.0f)); // restored take shown
+    pump (300);
+    CHECK_MSG (sameTake (save (p), state), "a drag begun before the restore changed the restored state");
+    roll->mouseUp (event (-80.0f));
+    // A slider gesture begun before the restore and continued after it.
+    p.beginGesture();
+    restore (p, state);
+    for (int i = 0; i < 300 && p.getTake() == nullptr; ++i) pump (20);
+    pump (200);
+    auto n = p.getNotes();
+    if (! n.empty()) n[0].modulationScale = 0.5;
+    p.updateDuringGesture (n);
+    // The gesture belongs to the take it began on: its changes are refused after the restore.
+    CHECK_MSG (! p.undo() && sameTake (save (p), state), "a slider gesture begun before the restore changed the restored take");
+    // Not reachable from the editor: notes of the old take handed in after the restore.
+    p.updateDuringGesture (stale);
+    pump (300);
+    CHECK_MSG (sameTake (save (p), state), "notes of the old take accepted onto the restored take (no UI path known)");
+    CHECK_MSG (! p.canUndo() && ! p.undo(), "undo reaches back before the restore");
+    CHECK (heardMatchesShown (p, head));
+    editor.reset();
+    file.deleteFile();
+    other.deleteFile();
+}
+
+TEST ("qa5: restore during a rate conversion")
+{
+    const auto file = melodyFile (30.0, 0.0), other = melodyFile (6.0, 3.0);
+    const auto state = projectWith (other, 1.0);
+    for (int gap : { 0, 20, 100, 400 })
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (file);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 4.0); }));
+        setRate (p, 48000.0);
+        if (gap > 0) pump (gap);
+        restore (p, state);
+        for (int i = 0; i < 400 && (p.getTake() == nullptr || p.getTake()->sampleRate != 48000.0); ++i) pump (20);
+        pump (1500);
+        rememberTake (p);
+        const auto* t = p.getTake();
+        const bool isOther = t != nullptr && std::abs ((double) t->audio.size() - 6.0 * 48000.0) < 10.0;
+        CHECK_MSG (isOther && t->sampleRate == 48000.0 && p.getNotes()[0].pitchShift == 1.0 && noteError (p.getNotes(), t->analysis.notes, 1.0) < 1500.0,
+                   "gap %d: shown is not the restored take at 48 kHz", gap);
+        CHECK_MSG (t != nullptr && stateFile (save (p)) == t->file && heardMatchesShown (p, head), "gap %d: saved or heard differ from shown", gap);
+    }
+    file.deleteFile();
+    other.deleteFile();
+}
+
+TEST ("qa5: engine: a load or clear queued right after a recording ends")
+{
+    const auto file = melodyFile (2.0, 0.0);
+    const auto x = tone (220.0, 1.0), y = tone (330.0, 1.5);
+    for (int action = 0; action < 3; ++action)
+    {
+        TakeEngine e;
+        e.prepare (44100.0);
+        const auto waitResult = [&] { std::optional<TakeEngine::Result> r; for (int i = 0; i < 500 && ! r; ++i) { juce::Thread::sleep (10); r = e.popResult(); } return r; };
+        e.beginCapture();
+        CHECK (e.pushCapture (x.data(), (int) x.size()));
+        juce::Thread::sleep (100); // the worker drains the capture
+        e.finishCapture (0, 1);
+        if (action == 0) e.loadFile (file, 0, std::nullopt, false, 2);
+        if (action == 1) e.clear (2);
+        auto r = waitResult();
+        if (action == 0 && r && r->take->audio.size() == x.size())
+        {
+            const auto loaded = waitResult(); // the load is newer, so it follows the recording
+            CHECK_MSG (loaded && loaded->take->audio.size() == (size_t) (2.0 * 44100.0), "the load queued after the recording was lost");
+        }
+        const char* names[] = { "load", "clear", "nothing" };
+        std::printf ("    %s queued after the recording ended: result %s\n", names[action],
+                     ! r ? "none" : (r->take->audio.size() == x.size() ? "the recording" : "the loaded file"));
+        e.beginCapture();
+        CHECK (e.pushCapture (y.data(), (int) y.size()));
+        juce::Thread::sleep (100);
+        e.finishCapture (500000, 3);
+        r = waitResult();
+        CHECK_MSG (r && r->take->audio.size() == y.size(), "%s: next recording has %zu samples, want %zu", names[action], r ? r->take->audio.size() : 0, y.size());
+        if (r) r->take->file.deleteFile();
+    }
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;

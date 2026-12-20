@@ -293,12 +293,13 @@ bool CantorAudioProcessor::applyEdit (const std::function<bool (cantor::NoteList
 void CantorAudioProcessor::beginGesture()
 {
     gestureStart = notes;
+    gestureTake = take != nullptr ? std::optional<juce::Uuid> (take->id) : std::nullopt;
 }
 
 void CantorAudioProcessor::updateDuringGesture (const cantor::NoteList& newNotes)
 {
-    if (newNotes == notes)
-        return;
+    if (newNotes == notes || take == nullptr || (gestureTake && *gestureTake != take->id))
+        return; // the take changed during the gesture (restore, load): the gesture is over
     if (gestureStart)
         history.push (*gestureStart);
     gestureStart.reset();
@@ -431,7 +432,7 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
         restored = path.isNotEmpty() ? state.createCopy() : juce::ValueTree();
         restoreGeneration.store (generation);
     }
-    engine.clear();
+    engine.clear (generation);
     if (path.isEmpty())
         return;
     const juce::File file (path); // if it is missing, the engine's status says so
