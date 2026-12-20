@@ -88,7 +88,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-077 | Visual/manual UI verification of piano roll in Standalone (Live 12 → BL-073) | P0 | S | done | 020 |
 | BL-074 | Presets / automatable global params (e.g. dry/wet, correction macros) | P2 | M | todo | 030 |
 | BL-100 | Suspected clicks in OS_VV6_105 at −7 st (1.44, 10.58, 15.15 s); listen first | P1 | S | done | 072 |
-| BL-108 | "Fuzz" (buzzy roughness) on large downward shifts, heard at −7 st; find the shift where it becomes audible and reduce it (breath noise inside voiced notes is made periodic by PSOLA) | P1 | M | in progress | 041 |
+| BL-108 | "Fuzz" on downward shifts: user hears it from −3 st (ladder test). Caused by breath noise inside sung notes (clean synthetic voice is fine); 5 fixes tried without success, see SPRINT.md Sprint 3. Parked by the user: large downward shifts are rare for them | P2 | M | todo | 041 |
 | BL-109 | Opened timing gaps are digital silence: on wet or noisy vocals the noise floor/reverb drops out with a 5 ms fade. Fill with the gap's own room tone (QA P3) | P3 | S | todo | 061 |
 | BL-101 | Tremolo ≥ 10 dB splits one note; repeats more than 24 dB down are missed | P2 | M | todo | 013 |
 | BL-102 | Rough speech/rap loses syllables (spoken 7.0 → 3.2 s, Party_At 8.1 → 5.1 s covered) | P2 | M | todo | 012 |
