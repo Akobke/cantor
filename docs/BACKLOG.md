@@ -6,15 +6,15 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 ## E0 Foundation
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-001 | CMake project: core lib, JUCE plugin (VST3/AU/Standalone), tests, CLI | P0 | M | sprint | — |
-| BL-002 | Test runner + synthetic signal generators + CTest | P0 | S | sprint | 001 |
-| BL-003 | Plugin passthrough + state versioning | P0 | S | sprint | 001 |
+| BL-001 | CMake project: core lib, JUCE plugin (VST3/AU/Standalone), tests, CLI | P0 | M | done | — |
+| BL-002 | Test runner + synthetic signal generators + CTest | P0 | S | done | 001 |
+| BL-003 | Plugin passthrough + state versioning | P0 | S | done | 001 |
 
 ## E1 Analysis
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-010 | YIN f0 detector with confidence + RMS | P0 | M | sprint | 002 |
-| BL-011 | Note segmentation (voiced regions, split at stable pitch change) | P0 | M | sprint | 010 |
+| BL-010 | YIN f0 detector with confidence + RMS | P0 | M | done | 002 |
+| BL-011 | Note segmentation (voiced regions, split at stable pitch change) | P0 | M | done | 010 |
 | BL-012 | pYIN/HMM smoothing to kill octave errors; breath/fricatives detected as notes (QA D7: 28 false notes on breathy file, octave errors on speech) | P0 | M | todo | 010 |
 | BL-013 | Onset detection from energy/spectral flux for repeated same-pitch notes | P1 | M | todo | 011 |
 | BL-014 | Vibrato & drift detection per note (rate, depth, drift curve) | P1 | M | todo | 011 |
@@ -45,7 +45,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 ## E4 Transitions & expression
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-040s | Note-boundary pitch transitions (smooth ramp between shifted notes) | P0 | S | sprint | 041 |
+| BL-040s | Note-boundary pitch transitions (smooth ramp between shifted notes) | P0 | S | done | 041 |
 | BL-042 | Transition time/shape editing | P1 | M | todo | 040s |
 | BL-043 | Freehand pitch-curve drawing | P2 | L | todo | 041 |
 | BL-044 | Vibrato rate editing | P2 | M | todo | 033 |
@@ -53,7 +53,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 ## E5 Formants
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-050 | Formant-preserving shift (PSOLA default) + test | P0 | S | sprint | 041 |
+| BL-050 | Formant-preserving shift (PSOLA default) + test | P0 | S | done | 041 |
 | BL-051 | Per-note formant shift (grain resampling) | P1 | M | todo | 050 |
 
 ## E6 Timing
@@ -66,23 +66,25 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 ## E7 Audio engine
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-041 | Pitch marks + TD-PSOLA resynthesis with per-sample target f0 | P0 | L | sprint | 010 |
-| BL-070r | Background render worker + lock-free publish + playback at host position | P0 | M | sprint | 041 |
+| BL-041 | Pitch marks + TD-PSOLA resynthesis with per-sample target f0 | P0 | L | done | 010 |
+| BL-070r | Background render worker + lock-free publish + playback at host position | P0 | M | done | 041 |
 | BL-071 | Incremental (dirty-range) re-render for long files | P1 | M | todo | 070r |
 | BL-072 | Passthrough SNR ≥ 40 dB; grain window/mark refinement | P1 | M | todo | 041 |
 
 ## E8 Workflow / host
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-040 | Transfer (capture host input aligned to timeline) | P0 | M | sprint | 003 |
-| BL-045 | File import (drag-drop / Load) | P0 | S | sprint | 041 |
-| BL-046 | Persist take WAV + edits in plugin state | P0 | M | sprint | 040 |
+| BL-040 | Transfer (capture host input aligned to timeline) | P0 | M | done | 003 |
+| BL-045 | File import (drag-drop / Load) | P0 | S | done | 041 |
+| BL-046 | Persist take WAV + edits in plugin state | P0 | M | done | 040 |
 | BL-047 | Export rendered WAV | P1 | S | todo | 041 |
 | BL-048 | Multiple takes per instance (append transfers) | P1 | M | todo | 040 |
 | BL-070 | ARA2 integration (JUCE ARA wrapper) — needs ARA SDK, ARA-capable DAW for testing | P1 | L | todo | 070r |
 | BL-073 | DAW compatibility matrix (Live, Reaper, Logic, Studio One, Cubase) | P1 | M | todo | 046 |
 | BL-075 | Cancellable analysis/render so plugin removal never force-kills the worker (QA D9) | P2 | S | todo | 070r |
 | BL-076 | Lossless double precision for note state; host without timeInSamples (QA D10) | P3 | S | todo | 046 |
+| BL-078 | Deep pitch-down (≤ −12 st) leaves short silent windows on speech | P2 | M | todo | 041 |
+| BL-079 | Edit made during a rate conversion may be overwritten by converted notes (QA, by review) | P3 | S | todo | 046 |
 | BL-077 | Visual/manual UI verification of piano roll in Live 12 + Standalone | P0 | S | todo | 020 |
 | BL-074 | Presets / automatable global params (e.g. dry/wet, correction macros) | P2 | M | todo | 030 |
 

@@ -7,7 +7,7 @@ edit pitch/expression/timing/formants per note, and render artifact-free audio.
 Melodyne is a functional benchmark only — no proprietary code, assets or implementation.
 
 ## Current status
-Sprint 1 (see `docs/SPRINT.md`). Milestone 1 + vertical slice of M2/M4.
+Sprint 1 closed (see `docs/SPRINT.md`): working vertical slice — transfer/import, analysis, note editing, formant-preserving PSOLA pitch shifting, persistence. UI not yet visually verified. Sprint 2 proposed.
 
 ## Stack
 - C++17, CMake ≥ 3.22, Ninja, Apple clang (CLT only — no full Xcode installed).

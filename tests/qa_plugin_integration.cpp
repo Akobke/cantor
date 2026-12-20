@@ -557,6 +557,29 @@ TEST ("edge: sample-rate change after a take is recorded")
             const double got = centreOf (out[0], 48000.0, n[1]);
             CHECK_MSG (std::abs (got - (n[1].originalPitch + 2.0)) < 0.05, "after conversion edited note at %.3f want %.3f", got, n[1].originalPitch + 2.0);
         }
+
+        // Undo after the conversion: the pre-edit snapshot must come back in 48 kHz positions.
+        const auto edited48 = p.getNotes();
+        CHECK (p.undo());
+        const auto& u = p.getNotes();
+        CHECK_MSG (u.size() == notes44.size(), "%zu notes after undo", u.size());
+        bool positioned = u.size() == notes44.size();
+        for (size_t i = 0; positioned && i < u.size(); ++i)
+            positioned = std::llabs (u[i].start - std::llround ((double) notes44[i].start * 48000.0 / 44100.0)) <= 1
+                      && std::llabs (u[i].end - std::llround ((double) notes44[i].end * 48000.0 / 44100.0)) <= 1
+                      && u[i].pitchShift == notes44[i].pitchShift;
+        CHECK_MSG (positioned, "undo after rate change restored notes at wrong positions or with wrong edits");
+        CHECK_MSG (waitForPlayback (p, head, 0, expectedRender (*t, u)), "undo after rate change: playback differs from render");
+        const auto outU = run (p, head, 0, (juce::int64) t->audio.size(), [] (int, juce::int64) { return 0.0f; }, makeGen ("var"));
+        CHECK_MSG (signals::snrDb (t->audio, outU[0]) > 60.0, "undo after rate change: output vs converted source SNR %.1f dB", signals::snrDb (t->audio, outU[0]));
+        if (u.size() == 3)
+        {
+            const double gotU = centreOf (outU[0], 48000.0, u[1]);
+            CHECK_MSG (std::abs (gotU - u[1].originalPitch) < 0.05, "after undo note at %.3f want %.3f", gotU, u[1].originalPitch);
+        }
+        CHECK (p.redo());
+        CHECK (p.getNotes() == edited48);
+        CHECK_MSG (waitForPlayback (p, head, 0, expectedRender (*t, edited48)), "redo after rate change: playback differs");
     }
 }
 
