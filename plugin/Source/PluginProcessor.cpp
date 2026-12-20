@@ -195,18 +195,31 @@ void CantorAudioProcessor::timerCallback()
 {
     if (captureEnded.exchange (false))
     {
-        userReplacesTake();
-        engine.finishCapture (captureStart.load());
+        engine.finishCapture (captureStart.load(), ++lastGeneration);
         sendChangeMessage();
     }
 
-    if (auto result = engine.popResult())
+    if (take != nullptr && take->generation < restoreGeneration.load())
     {
-        {
-            const juce::ScopedLock l (restoredLock);
-            if (restoredReplaced || result->take->file == juce::File (restored["takeFile"].toString()))
-                restored = {};
-        }
+        const juce::ScopedLock l (stateLock);
+        take.reset();
+        notes.clear();
+        gestureStart.reset();
+        history.clear();
+        sendChangeMessage();
+    }
+
+    auto result = engine.popResult();
+    if (result && result->take->generation < restoreGeneration.load())
+    {
+        if (result->ownsFile) // never shown, so nothing refers to it
+            result->take->file.deleteFile();
+        result.reset();
+    }
+    if (result)
+    {
+        const juce::ScopedLock l (stateLock); // a save sees the restored state or the new take, never neither
+        restored = {};
         if (take != nullptr && take->id == result->take->id)
         {
             // The same take at a new sample rate: convert the notes as they are now, including
@@ -269,7 +282,10 @@ bool CantorAudioProcessor::applyEdit (const std::function<bool (cantor::NoteList
         return false;
     gestureStart.reset();
     history.push (notes);
-    notes = std::move (edited);
+    {
+        const juce::ScopedLock l (stateLock);
+        notes = std::move (edited);
+    }
     notesChanged();
     return true;
 }
@@ -286,15 +302,21 @@ void CantorAudioProcessor::updateDuringGesture (const cantor::NoteList& newNotes
     if (gestureStart)
         history.push (*gestureStart);
     gestureStart.reset();
-    notes = newNotes;
+    {
+        const juce::ScopedLock l (stateLock);
+        notes = newNotes;
+    }
     notesChanged();
 }
 
 bool CantorAudioProcessor::undo()
 {
     gestureStart.reset();
-    if (! history.undo (notes))
-        return false;
+    {
+        const juce::ScopedLock l (stateLock);
+        if (! history.undo (notes))
+            return false;
+    }
     notesChanged();
     return true;
 }
@@ -302,8 +324,11 @@ bool CantorAudioProcessor::undo()
 bool CantorAudioProcessor::redo()
 {
     gestureStart.reset();
-    if (! history.redo (notes))
-        return false;
+    {
+        const juce::ScopedLock l (stateLock);
+        if (! history.redo (notes))
+            return false;
+    }
     notesChanged();
     return true;
 }
@@ -342,14 +367,7 @@ void CantorAudioProcessor::setTransferArmed (bool armed)
 
 void CantorAudioProcessor::loadAudioFile (const juce::File& file)
 {
-    userReplacesTake();
-    engine.loadFile (file, 0, std::nullopt, true);
-}
-
-void CantorAudioProcessor::userReplacesTake()
-{
-    const juce::ScopedLock l (restoredLock);
-    restoredReplaced = true;
+    engine.loadFile (file, 0, std::nullopt, true, ++lastGeneration);
 }
 
 void CantorAudioProcessor::setPreviewPlaying (bool shouldPlay)
@@ -373,14 +391,14 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("scaleType", (int) scale.type, nullptr);
     state.setProperty ("scaleRoot", scale.root, nullptr);
     state.setProperty ("scaleCustom", (int) scale.customMask, nullptr);
-    const juce::ScopedLock l (restoredLock);
+    const juce::ScopedLock l (stateLock);
     if (restored.isValid())
     {
         for (const char* name : { "takeFile", "timelineStart", "sampleRate" })
             state.setProperty (name, restored[name], nullptr);
         state.appendChild (restored.getChildWithName ("Notes").createCopy(), nullptr);
     }
-    else if (take != nullptr)
+    else if (take != nullptr && take->generation >= restoreGeneration.load())
     {
         state.setProperty ("takeFile", take->file.getFullPathName(), nullptr);
         state.setProperty ("timelineStart", (juce::int64) take->timelineStart, nullptr);
@@ -405,18 +423,21 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     setScale ({ (cantor::Scale::Type) juce::jlimit (0, 3, (int) state["scaleType"]), (int) state["scaleRoot"],
                 (uint16_t) (int) state.getProperty ("scaleCustom", 0xfff) });
 
+    // The restored state replaces whatever was shown or loading, also when it has no take.
     const auto path = state["takeFile"].toString();
+    const uint64_t generation = ++lastGeneration;
     {
-        const juce::ScopedLock l (restoredLock);
+        const juce::ScopedLock l (stateLock);
         restored = path.isNotEmpty() ? state.createCopy() : juce::ValueTree();
-        restoredReplaced = false;
+        restoreGeneration.store (generation);
     }
+    engine.clear();
     if (path.isEmpty())
         return;
     const juce::File file (path); // if it is missing, the engine's status says so
 
     engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false,
-                     (double) state.getProperty ("sampleRate", 0.0));
+                     generation, (double) state.getProperty ("sampleRate", 0.0));
 }
 
 juce::AudioProcessorEditor* CantorAudioProcessor::createEditor()

@@ -17,6 +17,7 @@ struct TakeData
     int64_t timelineStart = 0;    // host timeline sample where the take starts
     juce::File file;              // persisted copy of `audio`
     juce::Uuid id;                // kept when the take is converted to another sample rate
+    uint64_t generation = 0;      // request that produced it (kept on conversion)
     cantor::Analysis analysis;
 };
 
@@ -49,11 +50,13 @@ public:
     // ---- message thread ------------------------------------------------------
     void beginCapture();
     /** Takes the captured audio as a new take starting at `timelineStart`. */
-    void finishCapture (int64_t timelineStart);
+    void finishCapture (int64_t timelineStart, uint64_t generation);
     /** Reads an audio file on the worker. With `notes` the edit list is restored instead of
         re-segmented (project reload). `persist` saves a copy into the takes folder. */
     void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
-                   double notesSampleRate = 0.0);
+                   uint64_t generation, double notesSampleRate = 0.0);
+    /** Drops the current take, any take still loading and any unread result: audio passes through. */
+    void clear();
     /** `forTake` is the take the notes belong to; the request is dropped if another take has
         replaced it by the time it is handled. */
     void requestRender (const cantor::NoteList& notes, std::shared_ptr<const TakeData> forTake);
@@ -98,6 +101,8 @@ private:
     // Jobs (message thread -> worker).
     struct Job
     {
+        bool clear = false;
+        uint64_t generation = 0; // of the capture or load
         std::optional<int64_t> finishCaptureAt;
         std::optional<juce::File> loadFile;
         int64_t loadTimelineStart = 0;
@@ -118,6 +123,7 @@ private:
     std::atomic<bool> busy { false };
 
     std::shared_ptr<const TakeData> take; // worker only
+    uint64_t sourceGeneration = 0;        // worker only: generation of the take being made
     std::shared_ptr<const TakeData> renderedTake; // worker only: take that `current` was rendered from
     cantor::NoteList lastNotes;           // worker only: notes of the latest render
 

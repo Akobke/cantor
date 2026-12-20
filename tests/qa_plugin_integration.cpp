@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 // ---- allocation probe for the audio thread ---------------------------------------------
 namespace
@@ -1048,7 +1049,7 @@ static void filesInUseSurvive (int secondsA, int secondsB, bool randomOperations
                 rememberTake (p);
                 for (const auto& f : keep)
                     CHECK_MSG (f.existsAsFile(), "kind %d gap %d blocked %d: deleted %s", kind, gap, blocked, f.getFileName().toRawUTF8());
-                CHECK_MSG (p.getTake()->file.existsAsFile(), "kind %d gap %d blocked %d: shown take has no file", kind, gap, blocked);
+                CHECK_MSG (p.getTake() != nullptr && p.getTake()->file.existsAsFile(), "kind %d gap %d blocked %d: no take shown, or it has no file", kind, gap, blocked);
             }
 
     std::mt19937 rng (seed);
@@ -1202,12 +1203,238 @@ TEST ("qa3: saving while a restored take is loading keeps the take")
     file.deleteFile();
 }
 
+namespace
+{
+/** A saved project: `seconds` of melody with every note shifted by `st`. Its take file is ours to keep. */
+juce::MemoryBlock projectWith (const juce::File& take, double st, double rate = 44100.0, juce::int64 timelineStart = 0)
+{
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (take);
+    CHECK (waitForTake (p));
+    CHECK (p.applyEdit ([st] (cantor::NoteList& n) { return shiftAll (n, st); }));
+    juce::MemoryBlock mb;
+    if (rate != 44100.0) { setRate (p, rate); settle (p, rate); }
+    p.getStateInformation (mb);
+    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    xml->setAttribute ("timelineStart", juce::String (timelineStart));
+    juce::AudioProcessor::copyXmlToBinary (*xml, mb);
+    return mb;
+}
+
+juce::MemoryBlock withFile (const juce::MemoryBlock& mb, const juce::File& f)
+{
+    auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    xml->setAttribute ("takeFile", f.getFullPathName());
+    juce::MemoryBlock out;
+    juce::AudioProcessor::copyXmlToBinary (*xml, out);
+    return out;
+}
+
+void restore (Proc& p, const juce::MemoryBlock& mb) { p.setStateInformation (mb.getData(), (int) mb.getSize()); }
+juce::MemoryBlock save (Proc& p) { juce::MemoryBlock mb; p.getStateInformation (mb); return mb; }
+
+/** The take reference and notes as text: equal when nothing was lost or changed. */
+juce::String takePart (const juce::MemoryBlock& mb)
+{
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    const auto* notes = xml->getChildByName ("Notes");
+    return xml->getStringAttribute ("takeFile") + "|" + juce::String (xml->getDoubleAttribute ("timelineStart"), 0) + "|"
+         + juce::String (xml->getDoubleAttribute ("sampleRate"), 0) + "|" + (notes != nullptr ? notes->toString() : juce::String ("none"));
+}
+bool sameTake (const juce::MemoryBlock& a, const juce::MemoryBlock& b) { return takePart (a) == takePart (b); }
+const juce::File missingFile() { return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cantor_qa_missing.wav"); }
+}
+
+static void restoreTwice (bool sameFile)
+{
+    const auto file = melodyFile (30.0, 0.0), other = melodyFile (24.0, 3.0);
+    const auto one = projectWith (file, 1.0), two = withFile (projectWith (file, 2.0), stateFile (one)), three = projectWith (other, 3.0);
+    for (const auto* second : { sameFile ? &two : &three })
+        for (int gap : { 0, 40, 120 })
+        {
+            FakeHead head;
+            Proc p;
+            setup (p, head, 44100.0, 1, 2048);
+            restore (p, one);
+            if (gap > 0) pump (gap);
+            restore (p, *second);
+            int wrong = 0, saves = 0;
+            for (int i = 0; i < 100; ++i, ++saves) { pump (15); wrong += ! sameTake (save (p), *second); }
+            CHECK_MSG (wrong == 0, "%s file, gap %d: %d of %d saves do not hold the second state", second == &two ? "same" : "other", gap, wrong, saves);
+            CHECK_MSG (sameTake (save (p), *second) && heardMatchesShown (p, head), "gap %d: second state not in effect at the end", gap);
+        }
+    file.deleteFile();
+    other.deleteFile();
+}
+TEST ("qa4: restoring twice with the same file keeps the second state at every moment") { restoreTwice (true); }
+TEST ("qa4: restoring twice with another file keeps the second state at every moment") { restoreTwice (false); }
+
+static void restoreThenFail (bool missingTake)
+{
+    const auto file = melodyFile (10.0, 0.0), broken = juce::File::createTempFile (".wav");
+    broken.replaceWithText ("not audio");
+    const auto good = projectWith (file, 2.0), lost = withFile (good, missingFile());
+    for (const auto* state : { missingTake ? &lost : &good })
+        for (int how = 0; how < 3; ++how)
+            for (int gap : { 0, 30, 800 })
+            {
+                FakeHead head;
+                Proc p;
+                setup (p, head, 44100.0, 1, 2048);
+                restore (p, *state);
+                if (gap > 0) pump (gap);
+                if (how < 2) p.loadAudioFile (how == 0 ? missingFile() : broken);
+                else
+                {
+                    p.setTransferArmed (true); // the host never plays
+                    pump (60);
+                    p.setTransferArmed (false);
+                }
+                CHECK_MSG (sameTake (save (p), *state), "%s, how %d, gap %d: lost at once", state == &good ? "good" : "missing", how, gap);
+                pump (900);
+                CHECK_MSG (sameTake (save (p), *state), "%s, how %d, gap %d: lost later", state == &good ? "good" : "missing", how, gap);
+            }
+    file.deleteFile();
+    broken.deleteFile();
+}
+TEST ("qa4: restore, then a failed load or an empty transfer, then save") { restoreThenFail (false); }
+TEST ("qa4: restore a missing take, then a failed load or an empty transfer, then save") { restoreThenFail (true); }
+
+TEST ("qa4: saved before loading at one rate, restored at another")
+{
+    const auto file = melodyFile (10.0, 0.0);
+    const auto state = projectWith (file, 2.0, 44100.0, 44100 * 5);
+    juce::MemoryBlock second;
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 96000.0, 1, 2048);
+        restore (p, state);
+        second = save (p);
+        CHECK (sameTake (second, state));
+    }
+    FakeHead head;
+    Proc p;
+    setup (p, head, 48000.0, 1, 2048);
+    restore (p, second);
+    settle (p, 48000.0);
+    const auto* t = p.getTake();
+    if (t == nullptr) { CHECK (false); return; }
+    CHECK_MSG (t->timelineStart == 48000 * 5 && p.getNotes().size() == t->analysis.notes.size() && p.getNotes()[0].pitchShift == 2.0, "take at %lld", (long long) t->timelineStart);
+    CHECK_MSG (noteError (p.getNotes(), t->analysis.notes, 1.0) < 1500.0, "notes off by %.0f", noteError (p.getNotes(), t->analysis.notes, 1.0));
+    CHECK (heardMatchesShown (p, head));
+    file.deleteFile();
+}
+
+TEST ("qa4: settings changed while the take is missing are saved with it")
+{
+    const auto file = melodyFile (6.0, 0.0);
+    const auto lost = withFile (projectWith (file, 2.0), missingFile());
+    Proc p;
+    restore (p, lost);
+    p.setScale ({ cantor::Scale::Type::major, 7, 0xa51 });
+    const auto again = save (p);
+    CHECK (sameTake (again, lost));
+    Proc q;
+    restore (q, again);
+    CHECK (q.getScale().type == cantor::Scale::Type::major && q.getScale().root == 7 && q.getScale().customMask == 0xa51);
+    CHECK (sameTake (save (q), lost));
+    file.deleteFile();
+}
+
+TEST ("qa4: what is shown and edited is what is saved after a missing take was restored over it")
+{
+    const auto file = melodyFile (6.0, 0.0);
+    const auto lost = withFile (projectWith (file, 2.0), missingFile());
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    restore (p, lost);
+    pump (300);
+    // The restore replaces the shown take, so there is nothing left to edit (the fix for D2).
+    CHECK_MSG (p.getTake() == nullptr && ! p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 4.0); }), "the old take is still shown and editable");
+    pump (300);
+    const auto saved = save (p);
+    CHECK (sameTake (saved, lost));
+    CHECK_MSG (p.getTake() == nullptr || stateFile (saved) == p.getTake()->file, "the editor shows and edits one take, the project saves another");
+    file.deleteFile();
+}
+
+TEST ("qa4: a missing restored take survives a failed load and a rate change")
+{
+    const auto file = melodyFile (6.0, 0.0);
+    const auto lost = withFile (projectWith (file, 2.0), missingFile());
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    restore (p, lost);
+    pump (200);
+    p.loadAudioFile (missingFile());
+    pump (200);
+    CHECK (sameTake (save (p), lost));
+    setRate (p, 48000.0);
+    settle (p, 48000.0);
+    CHECK_MSG (sameTake (save (p), lost), "the failed load marked it as replaced, the rate change dropped it");
+    file.deleteFile();
+}
+
+TEST ("qa4: a state without a take restored over a take")
+{
+    const auto file = melodyFile (6.0, 0.0);
+    Proc blank;
+    const auto empty = save (blank);
+    for (bool loading : { false, true })
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        restore (p, projectWith (file, 2.0));
+        if (! loading) pump (800);
+        restore (p, empty);
+        pump (800);
+        CHECK_MSG (stateFile (save (p)) == juce::File(), "restored the empty state %s, the old take is still there", loading ? "during a load" : "over a shown take");
+    }
+    file.deleteFile();
+}
+
+TEST ("qa4: saving on another thread while takes are swapped")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    const auto state = projectWith (file, 2.0);
+    int bad = 0, saves = 0;
+    for (int i = 0; i < 60; ++i)
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        restore (p, state);
+        std::atomic<bool> stop { false };
+        std::atomic<int> threadBad { 0 }, threadSaves { 0 };
+        std::thread saver ([&] { while (! stop) { threadBad += ! sameTake (save (p), state); ++threadSaves; } });
+        for (int k = 0; k < 100 && p.getTake() == nullptr; ++k) pump (5);
+        pump (20);
+        stop = true;
+        saver.join();
+        bad += threadBad;
+        saves += threadSaves;
+    }
+    CHECK_MSG (bad == 0, "%d of %d states were incomplete", bad, saves);
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
     // A private folder: never the user's takes, nor those of shards running at the same time.
     const auto takes = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cantor_test_" + juce::Uuid().toString());
     TakeEngine::setTakesFolder (takes);
+    takes.createDirectory();
     const bool sharded = argc == 4 && std::strcmp (argv[1], "--shard") == 0;
     const int shard = sharded ? std::atoi (argv[2]) : 0, shards = sharded ? std::atoi (argv[3]) : 1;
     const char* filter = argc > 1 && ! sharded ? argv[1] : nullptr;

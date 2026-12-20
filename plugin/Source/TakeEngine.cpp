@@ -157,23 +157,35 @@ void TakeEngine::beginCapture()
     setStatus ("Transfer: recording...");
 }
 
-void TakeEngine::finishCapture (int64_t timelineStart)
+void TakeEngine::finishCapture (int64_t timelineStart, uint64_t generation)
 {
     capturing.store (false);
     std::lock_guard<std::mutex> l (jobLock);
     pending.finishCaptureAt = timelineStart;
+    pending.loadFile.reset();
+    pending.generation = generation;
     notify();
 }
 
 void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
-                           double notesSampleRate)
+                           uint64_t generation, double notesSampleRate)
 {
     std::lock_guard<std::mutex> l (jobLock);
+    pending.finishCaptureAt.reset();
+    pending.generation = generation;
     pending.loadFile = file;
     pending.loadNotesRate = notesSampleRate;
     pending.loadTimelineStart = timelineStart;
     pending.loadNotes = std::move (notes);
     pending.loadPersist = persist;
+    notify();
+}
+
+void TakeEngine::clear()
+{
+    std::lock_guard<std::mutex> l (jobLock);
+    pending = {};
+    pending.clear = true;
     notify();
 }
 
@@ -227,12 +239,29 @@ void TakeEngine::run()
                 pending.loadTimelineStart = job.loadTimelineStart;
                 pending.loadNotes = std::move (job.loadNotes);
                 pending.loadPersist = job.loadPersist;
+                pending.generation = job.generation;
                 pending.loadNotesRate = job.loadNotesRate;
                 job.loadFile.reset();
                 job.render.reset();
             }
         }
 
+        if (job.clear)
+        {
+            take.reset();
+            renderedTake.reset();
+            lastNotes.clear();
+            publish (nullptr);
+            {
+                std::lock_guard<std::mutex> l (resultLock);
+                if (result && result->ownsFile)
+                    result->take->file.deleteFile();
+                result.reset();
+            }
+            setStatus ({});
+        }
+
+        sourceGeneration = job.generation;
         if (job.finishCaptureAt)
         {
             drainCapture();
@@ -309,6 +338,7 @@ void TakeEngine::conformToRate()
     audio = audio.empty() ? resample (take->audio, take->sampleRate, rate) : resample (audio, fileRate, rate);
 
     const double ratio = rate / take->sampleRate;
+    sourceGeneration = take->generation;
     setSource (std::move (audio), rate,
                (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
                scaleNotes (lastNotes, ratio), false, take->id);
@@ -341,6 +371,7 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
     data->file = file;
     if (convertedFrom)
         data->id = *convertedFrom;
+    data->generation = sourceGeneration;
     data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate);
     data->audio = std::move (audio);
 
