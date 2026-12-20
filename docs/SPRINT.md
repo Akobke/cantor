@@ -129,3 +129,14 @@ Open P2: −12 st leaves short silent windows on speech (BL-078).
 - Problems: bench only probed +3/−5 st, so QA found D1 by hand → bench should sweep ±12.
   Rate handling was under-specified in the architecture.
 - Debt: full-take re-render per edit (BL-071); no cancellation (BL-075); UI unverified.
+
+### BL-108 fuzz on large downward shifts (in progress)
+Measured: harmonic-to-noise in sung notes, against the same synthetic voice generated at the
+target pitch. Clean voice: Cantor −7 st within ~1.5 dB of natural. Voice + light breath noise
+(0.02): Cantor −7 st 11.6 dB worse, undertone (half-harmonics) 14 dB louder → the fuzz needs
+noise in the source. Real vocals −7 st: HNR 24.0 → 11.3 dB (tropics), 27.4 → 20.5 dB (wasting).
+Tried in a scratch copy, none helped (all equal or worse): tapered grains; blending the two
+nearest source periods; splitting pitched/noise parts by period averaging (marks or f0 track);
+smoothed output period; smoothed pulse positions. Found on the way: pulse positions scatter
+±3.2 samples (≈ 2 % of a period) even on a clean steady synthetic voice.
+Waiting on the user's ears for onset and character (ladder 0/−1/−2/−3/−5/−7 sent).
