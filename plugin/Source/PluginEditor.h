@@ -1,0 +1,40 @@
+#pragma once
+
+#include "NoteEditor.h"
+
+class CantorAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                   public juce::FileDragAndDropTarget,
+                                   private juce::ChangeListener,
+                                   private juce::Timer
+{
+public:
+    explicit CantorAudioProcessorEditor (CantorAudioProcessor&);
+    ~CantorAudioProcessorEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int, int) override;
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void timerCallback() override;
+    void updateButtons();
+    void syncExpressionSliders();
+    /** Applies `edit` to every targeted note as one live gesture (used by sliders). */
+    void editTargets (const std::function<void (cantor::Note&)>& edit);
+
+    CantorAudioProcessor& audioProcessor;
+    NoteEditor noteEditor;
+
+    juce::TextButton transferButton { "Transfer" }, loadButton { "Load..." }, playButton { "Play" };
+    juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, mergeButton { "Merge" }, muteButton { "Mute" };
+    juce::TextButton correctButton { "Correct Pitch" };
+    juce::Slider correctStrength, driftSlider, modulationSlider;
+    juce::Label driftLabel { {}, "Drift corr." }, modulationLabel { {}, "Modulation" }, statusLabel;
+
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CantorAudioProcessorEditor)
+};

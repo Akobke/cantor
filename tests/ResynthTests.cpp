@@ -47,6 +47,26 @@ TEST ("resynth: unedited render reproduces the source")
     CHECK_MSG (snr >= 60.0, "identity SNR %.1f dB", snr);
 }
 
+// Regression: real vocals have octave jumps where the f0 track and pitch-mark spacing
+// disagree; grains must stay locked to marks (was 20 dB identity SNR on real vocals).
+TEST ("resynth: identity stays exact across octave jumps and breathy noise")
+{
+    auto f0 = [] (double t)
+    {
+        if (t < 0.05 || t > 1.15) return 0.0;
+        const double base = t < 0.4 ? 110.0 : (t < 0.8 ? 587.0 : 147.0);
+        return base * std::exp2 (0.7 / 12.0 * std::sin (2 * M_PI * 6.0 * t));
+    };
+    auto x = signals::voice (sr, 1.2, f0);
+    const auto breath = signals::noise (sr, 1.2, 0.03f, 3);
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] += breath[i];
+
+    const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+    const double snr = signals::snrDb (x, renderWith (x, a, a.notes));
+    CHECK_MSG (snr >= 60.0, "identity SNR %.1f dB", snr);
+}
+
 // BL-041: re-detected pitch within +-5 cents of target, level preserved, no clicks.
 TEST ("resynth: pitch shift accuracy +-1..12 semitones")
 {

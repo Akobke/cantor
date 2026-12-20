@@ -1,0 +1,313 @@
+#include "TakeEngine.h"
+
+namespace
+{
+    constexpr double captureRingSeconds = 4.0;
+    constexpr int workerIntervalMs = 15;
+    constexpr int renderCoalesceMs = 30;
+
+    std::vector<float> readMono (const juce::File& file, double& sampleRateOut)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr || reader->lengthInSamples <= 0)
+            return {};
+
+        const auto length = (int) std::min<juce::int64> (reader->lengthInSamples, std::numeric_limits<int>::max());
+        juce::AudioBuffer<float> buffer ((int) reader->numChannels, length);
+        reader->read (&buffer, 0, length, 0, true, true);
+
+        std::vector<float> mono ((size_t) length, 0.0f);
+        const float scale = 1.0f / (float) buffer.getNumChannels();
+        for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+            juce::FloatVectorOperations::addWithMultiply (mono.data(), buffer.getReadPointer (ch), scale, length);
+
+        sampleRateOut = reader->sampleRate;
+        return mono;
+    }
+
+    std::vector<float> resample (const std::vector<float>& in, double fromRate, double toRate)
+    {
+        if (in.empty() || std::abs (fromRate - toRate) < 1e-6)
+            return in;
+
+        const double ratio = fromRate / toRate;
+        std::vector<float> out ((size_t) ((double) in.size() / ratio));
+        juce::WindowedSincInterpolator interpolator;
+        interpolator.process (ratio, in.data(), out.data(), (int) out.size(), (int) in.size(), 0);
+        return out;
+    }
+
+    bool writeWav (const juce::File& file, const std::vector<float>& audio, double sampleRate)
+    {
+        file.getParentDirectory().createDirectory();
+        file.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (file.createOutputStream());
+        if (stream == nullptr)
+            return false;
+
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, 1, 32, {}, 0));
+        if (writer == nullptr)
+            return false;
+        stream.release(); // owned by the writer now
+
+        const float* channels[] = { audio.data() };
+        return writer->writeFromFloatArrays (channels, 1, (int) audio.size());
+    }
+}
+
+TakeEngine::TakeEngine() : juce::Thread ("Cantor worker")
+{
+    startThread (juce::Thread::Priority::low);
+}
+
+TakeEngine::~TakeEngine()
+{
+    stopThread (5000);
+    published.store (nullptr);
+}
+
+juce::File TakeEngine::takesFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+        .getChildFile ("Application Support/Cantor/Takes");
+}
+
+void TakeEngine::prepare (double newSampleRate)
+{
+    // Only resize while not capturing; the audio thread is stopped during prepareToPlay.
+    sampleRate = newSampleRate;
+    const int size = (int) (captureRingSeconds * sampleRate);
+    if ((int) captureRing.size() != size)
+    {
+        captureRing.assign ((size_t) size, 0.0f);
+        captureFifo.setTotalSize (size);
+    }
+    captureFifo.reset();
+}
+
+bool TakeEngine::pushCapture (const float* mono, int numSamples) noexcept
+{
+    if (! capturing.load())
+        return true;
+
+    const auto scope = captureFifo.write (numSamples);
+    if (scope.blockSize1 + scope.blockSize2 < numSamples)
+        return false;
+
+    std::copy (mono, mono + scope.blockSize1, captureRing.data() + scope.startIndex1);
+    std::copy (mono + scope.blockSize1, mono + numSamples, captureRing.data() + scope.startIndex2);
+    return true;
+}
+
+const RenderedTake* TakeEngine::acquire() noexcept
+{
+    // Re-check after announcing use so the worker never frees a take we are about to read.
+    RenderedTake* p;
+    do
+    {
+        p = published.load();
+        audioInUse.store (p);
+    } while (p != published.load());
+    return p;
+}
+
+void TakeEngine::beginCapture()
+{
+    {
+        std::lock_guard<std::mutex> l (jobLock);
+        pending.finishCaptureAt.reset();
+    }
+    captureFifo.reset();
+    capturing.store (true);
+    setStatus ("Transfer: recording...");
+}
+
+void TakeEngine::finishCapture (int64_t timelineStart)
+{
+    capturing.store (false);
+    std::lock_guard<std::mutex> l (jobLock);
+    pending.finishCaptureAt = timelineStart;
+    notify();
+}
+
+void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist)
+{
+    std::lock_guard<std::mutex> l (jobLock);
+    pending.loadFile = file;
+    pending.loadTimelineStart = timelineStart;
+    pending.loadNotes = std::move (notes);
+    pending.loadPersist = persist;
+    pending.render.reset();
+    notify();
+}
+
+void TakeEngine::requestRender (const cantor::NoteList& notes)
+{
+    std::lock_guard<std::mutex> l (jobLock);
+    pending.render = notes;
+    notify();
+}
+
+std::optional<TakeEngine::Result> TakeEngine::popResult()
+{
+    std::lock_guard<std::mutex> l (resultLock);
+    auto r = std::move (result);
+    result.reset();
+    return r;
+}
+
+juce::String TakeEngine::getStatus() const
+{
+    std::lock_guard<std::mutex> l (resultLock);
+    return status;
+}
+
+void TakeEngine::setStatus (const juce::String& s)
+{
+    std::lock_guard<std::mutex> l (resultLock);
+    status = s;
+}
+
+void TakeEngine::run()
+{
+    while (! threadShouldExit())
+    {
+        wait (workerIntervalMs);
+        drainCapture();
+        collectRetired();
+
+        Job job;
+        {
+            std::lock_guard<std::mutex> l (jobLock);
+            job = std::move (pending);
+            pending = {};
+        }
+
+        if (job.finishCaptureAt)
+        {
+            drainCapture();
+            auto audio = std::move (captureBuffer);
+            captureBuffer.clear();
+            if (! audio.empty())
+            {
+                auto file = takesFolder().getChildFile (juce::Uuid().toString() + ".wav");
+                setSource (std::move (audio), sampleRate, *job.finishCaptureAt, file, std::nullopt, true);
+            }
+            else
+            {
+                setStatus ("Transfer: nothing was recorded");
+            }
+        }
+
+        if (job.loadFile)
+        {
+            double fileRate = sampleRate;
+            setStatus ("Loading " + job.loadFile->getFileName() + "...");
+            auto audio = readMono (*job.loadFile, fileRate);
+            if (audio.empty())
+            {
+                setStatus ("Could not read " + job.loadFile->getFileName());
+            }
+            else
+            {
+                // Takes are kept at the processing rate so playback needs no conversion.
+                if (std::abs (fileRate - sampleRate) > 1e-6)
+                    audio = resample (audio, fileRate, sampleRate);
+
+                auto file = job.loadPersist ? takesFolder().getChildFile (juce::Uuid().toString() + ".wav") : *job.loadFile;
+                setSource (std::move (audio), sampleRate, job.loadTimelineStart, file, std::move (job.loadNotes), job.loadPersist);
+            }
+        }
+
+        if (job.render && take != nullptr)
+        {
+            // Let rapid edits (dragging) coalesce into one render.
+            wait (renderCoalesceMs);
+            {
+                std::lock_guard<std::mutex> l (jobLock);
+                if (pending.render && ! pending.loadFile && ! pending.finishCaptureAt)
+                {
+                    job.render = std::move (pending.render);
+                    pending.render.reset();
+                }
+            }
+            renderNow (*job.render);
+        }
+    }
+}
+
+void TakeEngine::drainCapture()
+{
+    const int ready = captureFifo.getNumReady();
+    if (ready <= 0)
+        return;
+
+    const auto scope = captureFifo.read (ready);
+    captureBuffer.insert (captureBuffer.end(), captureRing.data() + scope.startIndex1, captureRing.data() + scope.startIndex1 + scope.blockSize1);
+    captureBuffer.insert (captureBuffer.end(), captureRing.data() + scope.startIndex2, captureRing.data() + scope.startIndex2 + scope.blockSize2);
+}
+
+void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timelineStart, juce::File file,
+                            std::optional<cantor::NoteList> notes, bool persist)
+{
+    busy.store (true);
+    setStatus ("Analysing...");
+
+    if (persist && ! writeWav (file, audio, rate))
+        DBG ("Cantor: could not save take to " << file.getFullPathName());
+
+    auto data = std::make_shared<TakeData>();
+    data->sampleRate = rate;
+    data->timelineStart = timelineStart;
+    data->file = file;
+    data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate);
+    data->audio = std::move (audio);
+
+    const auto finalNotes = notes ? *notes : data->analysis.notes;
+    take = data;
+
+    {
+        std::lock_guard<std::mutex> l (resultLock);
+        result = Result { data, finalNotes };
+    }
+
+    renderNow (finalNotes);
+}
+
+void TakeEngine::renderNow (const cantor::NoteList& notes)
+{
+    if (take == nullptr)
+        return;
+
+    busy.store (true);
+    setStatus ("Rendering...");
+
+    auto rendered = std::make_unique<RenderedTake>();
+    rendered->timelineStart = take->timelineStart;
+    rendered->audio = cantor::render (take->audio.data(), (int64_t) take->audio.size(), take->analysis.track,
+                                      take->analysis.marks, notes);
+    publish (std::move (rendered));
+
+    setStatus (juce::String (notes.size()) + " notes");
+    busy.store (false);
+}
+
+void TakeEngine::publish (std::unique_ptr<RenderedTake> next)
+{
+    if (current != nullptr)
+        retired.push_back (std::move (current));
+    current = std::move (next);
+    published.store (current.get());
+    collectRetired();
+}
+
+void TakeEngine::collectRetired()
+{
+    const auto inUse = audioInUse.load();
+    retired.erase (std::remove_if (retired.begin(), retired.end(),
+                                   [inUse] (const std::unique_ptr<RenderedTake>& t) { return t.get() != inUse; }),
+                   retired.end());
+}

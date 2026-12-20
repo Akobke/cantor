@@ -1,0 +1,202 @@
+// Offline analysis / render / benchmark of real recordings (QA, BL-017).
+//
+//   cantor_cli analyse <in>
+//   cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]
+//   cantor_cli bench <file-or-dir>...
+
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include "cantor/PitchDetector.h"
+#include "cantor/Resynth.h"
+
+#include <chrono>
+#include <cstdio>
+
+namespace
+{
+    struct Audio { std::vector<float> mono; double sampleRate = 0.0; };
+
+    Audio readMono (const juce::File& file)
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+        if (reader == nullptr)
+            return {};
+        const auto length = (int) reader->lengthInSamples;
+        juce::AudioBuffer<float> buf ((int) reader->numChannels, length);
+        reader->read (&buf, 0, length, 0, true, true);
+        Audio a { std::vector<float> ((size_t) length, 0.0f), reader->sampleRate };
+        for (int ch = 0; ch < buf.getNumChannels(); ++ch)
+            juce::FloatVectorOperations::addWithMultiply (a.mono.data(), buf.getReadPointer (ch), 1.0f / (float) buf.getNumChannels(), length);
+        return a;
+    }
+
+    bool writeWav (const juce::File& file, const std::vector<float>& audio, double sampleRate)
+    {
+        file.deleteFile();
+        auto stream = file.createOutputStream();
+        if (stream == nullptr)
+            return false;
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), sampleRate, 1, 24, {}, 0));
+        if (writer == nullptr)
+            return false;
+        stream.release();
+        const float* ch[] = { audio.data() };
+        return writer->writeFromFloatArrays (ch, 1, (int) audio.size());
+    }
+
+    double seconds (std::chrono::steady_clock::time_point since)
+    {
+        return std::chrono::duration<double> (std::chrono::steady_clock::now() - since).count();
+    }
+
+    double snrDb (const std::vector<float>& a, const std::vector<float>& b)
+    {
+        double s = 0.0, e = 0.0;
+        for (size_t i = 0; i < std::min (a.size(), b.size()); ++i)
+        {
+            s += (double) a[i] * a[i];
+            e += ((double) a[i] - b[i]) * ((double) a[i] - b[i]);
+        }
+        return e == 0.0 ? 300.0 : 10.0 * std::log10 (s / e);
+    }
+
+    /** Median over notes of |re-detected centre - target| in cents (notes >= 100 ms). */
+    double pitchErrorCents (const std::vector<float>& rendered, double sr, const cantor::NoteList& notes)
+    {
+        const auto track = cantor::PitchDetector().analyse (rendered.data(), (int64_t) rendered.size(), sr);
+        std::vector<double> errs;
+        for (const auto& n : notes)
+        {
+            if (n.muted || (double) (n.end - n.start) / sr < 0.1)
+                continue;
+            if (auto c = cantor::measurePitchCentre (track, n.start, n.end))
+            {
+                // Expression edits move the measured centre; only pure shifts have an exact target.
+                if (n.driftCorrection == 0.0 && n.modulationScale == 1.0)
+                    errs.push_back (100.0 * std::abs (*c - n.pitch()));
+            }
+        }
+        if (errs.empty())
+            return -1.0;
+        std::nth_element (errs.begin(), errs.begin() + (ptrdiff_t) errs.size() / 2, errs.end());
+        return errs[errs.size() / 2];
+    }
+
+    void printNotes (const cantor::NoteList& notes, double sr)
+    {
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        for (const auto& n : notes)
+        {
+            const int midi = (int) std::lround (n.originalPitch);
+            std::printf ("  #%-3u %8.3fs - %8.3fs  %-2s%d %+5.0f cents\n", n.id, (double) n.start / sr, (double) n.end / sr,
+                         names[((midi % 12) + 12) % 12], midi / 12 - 1, 100.0 * (n.originalPitch - midi));
+        }
+    }
+
+    int analyseCommand (const juce::File& in)
+    {
+        auto a = readMono (in);
+        if (a.mono.empty()) { std::fprintf (stderr, "cannot read %s\n", in.getFullPathName().toRawUTF8()); return 1; }
+        const auto t = std::chrono::steady_clock::now();
+        const auto an = cantor::analyse (a.mono.data(), (int64_t) a.mono.size(), a.sampleRate);
+        size_t voiced = 0;
+        for (size_t i = 0; i < an.track.frames.size(); ++i) voiced += an.track.isVoiced (i);
+        std::printf ("%s: %.1fs @ %.0f Hz, analysed in %.2fs, %zu notes, %.0f%% voiced frames\n",
+                     in.getFileName().toRawUTF8(), (double) a.mono.size() / a.sampleRate, a.sampleRate, seconds (t),
+                     an.notes.size(), 100.0 * (double) voiced / (double) std::max<size_t> (1, an.track.frames.size()));
+        printNotes (an.notes, a.sampleRate);
+        return 0;
+    }
+
+    int renderCommand (const juce::File& in, const juce::File& out, const juce::StringArray& args)
+    {
+        auto a = readMono (in);
+        if (a.mono.empty()) { std::fprintf (stderr, "cannot read input\n"); return 1; }
+        auto an = cantor::analyse (a.mono.data(), (int64_t) a.mono.size(), a.sampleRate);
+
+        auto option = [&] (const char* name, double fallback)
+        {
+            const int i = args.indexOf (name);
+            return i >= 0 && i + 1 < args.size() ? args[i + 1].getDoubleValue() : fallback;
+        };
+        const double shift = option ("--shift", 0.0), correct = option ("--correct", 0.0);
+        const double drift = option ("--drift", 0.0), mod = option ("--mod", 1.0);
+
+        for (auto& n : an.notes)
+        {
+            n.pitchShift = shift;
+            if (correct > 0.0) n.pitchShift = cantor::NoteOps::centreCorrectionShift (n, correct);
+            n.driftCorrection = drift;
+            n.modulationScale = mod;
+        }
+
+        const auto t = std::chrono::steady_clock::now();
+        const auto y = cantor::render (a.mono.data(), (int64_t) a.mono.size(), an.track, an.marks, an.notes);
+        const double renderTime = seconds (t);
+        if (! writeWav (out, y, a.sampleRate)) { std::fprintf (stderr, "cannot write output\n"); return 1; }
+        std::printf ("rendered %zu notes in %.2fs (%.0fx realtime); median pitch error %.1f cents\n",
+                     an.notes.size(), renderTime, ((double) a.mono.size() / a.sampleRate) / renderTime,
+                     pitchErrorCents (y, a.sampleRate, an.notes));
+        return 0;
+    }
+
+    int benchCommand (const juce::StringArray& paths)
+    {
+        juce::Array<juce::File> files;
+        for (const auto& p : paths)
+        {
+            juce::File f (p);
+            if (f.isDirectory())
+                files.addArray (f.findChildFiles (juce::File::findFiles, true, "*.wav;*.aif;*.aiff;*.flac"));
+            else if (f.existsAsFile())
+                files.add (f);
+        }
+
+        std::printf ("%-60s %6s %6s %8s %9s %9s %8s\n", "file", "secs", "notes", "id-SNR", "+3st err", "-5st err", "x-rt");
+        for (const auto& f : files)
+        {
+            auto a = readMono (f);
+            if (a.mono.empty()) continue;
+            const auto n = (int64_t) a.mono.size();
+            const auto t = std::chrono::steady_clock::now();
+            const auto an = cantor::analyse (a.mono.data(), n, a.sampleRate);
+            const auto identity = cantor::render (a.mono.data(), n, an.track, an.marks, an.notes);
+
+            auto shifted = [&] (double st)
+            {
+                auto notes = an.notes;
+                for (auto& note : notes) note.pitchShift = st;
+                return pitchErrorCents (cantor::render (a.mono.data(), n, an.track, an.marks, notes), a.sampleRate, notes);
+            };
+            const double up = shifted (3.0), down = shifted (-5.0);
+            const double total = seconds (t);
+
+            std::printf ("%-60.60s %6.1f %6zu %8.1f %9.1f %9.1f %8.1f\n", f.getFileName().toRawUTF8(), (double) n / a.sampleRate,
+                         an.notes.size(), snrDb (a.mono, identity), up, down, ((double) n / a.sampleRate) / total);
+        }
+        return 0;
+    }
+}
+
+int main (int argc, char** argv)
+{
+    juce::StringArray args;
+    for (int i = 1; i < argc; ++i)
+        args.add (juce::CharPointer_UTF8 (argv[i]));
+
+    if (args.size() >= 2 && args[0] == "analyse")
+        return analyseCommand (juce::File (args[1]));
+    if (args.size() >= 3 && args[0] == "render")
+        return renderCommand (juce::File (args[1]), juce::File (args[2]), args);
+    if (args.size() >= 2 && args[0] == "bench")
+    {
+        args.remove (0);
+        return benchCommand (args);
+    }
+
+    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n  cantor_cli bench <file-or-dir>...\n");
+    return 2;
+}

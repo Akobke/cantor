@@ -67,6 +67,8 @@ juce_add_plugin(Cantor
     IS_MIDI_EFFECT            FALSE
     COPY_PLUGIN_AFTER_BUILD   TRUE)
 
+juce_generate_juce_header(Cantor)
+
 target_sources(Cantor PRIVATE
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginEditor.cpp

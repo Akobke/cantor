@@ -1,0 +1,114 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include "cantor/Resynth.h"
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <optional>
+
+/** Source audio of one take plus its analysis. Immutable once published. */
+struct TakeData
+{
+    std::vector<float> audio;     // mono, at sampleRate
+    double sampleRate = 44100.0;
+    int64_t timelineStart = 0;    // host timeline sample where the take starts
+    juce::File file;              // persisted copy of `audio`
+    cantor::Analysis analysis;
+};
+
+/** Rendered audio for playback, read by the audio thread. Immutable once published. */
+struct RenderedTake
+{
+    std::vector<float> audio;
+    int64_t timelineStart = 0;
+};
+
+/** Owns the worker thread that drains captured audio, analyses takes and renders edits
+    (ARCHITECTURE: threading model). The audio thread only touches pushCapture() and
+    acquire()/release(), which never lock or allocate. */
+class TakeEngine : private juce::Thread
+{
+public:
+    TakeEngine();
+    ~TakeEngine() override;
+
+    /** Message thread, before playback starts. */
+    void prepare (double sampleRate);
+
+    // ---- audio thread --------------------------------------------------------
+    /** Returns false if the capture FIFO overflowed. */
+    bool pushCapture (const float* mono, int numSamples) noexcept;
+    const RenderedTake* acquire() noexcept;
+    void release() noexcept { audioInUse.store (nullptr); }
+
+    // ---- message thread ------------------------------------------------------
+    void beginCapture();
+    /** Takes the captured audio as a new take starting at `timelineStart`. */
+    void finishCapture (int64_t timelineStart);
+    /** Reads an audio file on the worker. With `notes` the edit list is restored instead of
+        re-segmented (project reload). `persist` saves a copy into the takes folder. */
+    void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist);
+    void requestRender (const cantor::NoteList& notes);
+
+    struct Result
+    {
+        std::shared_ptr<const TakeData> take;
+        cantor::NoteList notes;
+    };
+    /** Polled from the message thread: a newly analysed take, if any. */
+    std::optional<Result> popResult();
+    juce::String getStatus() const;
+    bool isBusy() const { return busy.load(); }
+
+    static juce::File takesFolder();
+
+private:
+    void run() override;
+    void drainCapture();
+    void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
+                    std::optional<cantor::NoteList> notes, bool persist);
+    void renderNow (const cantor::NoteList& notes);
+    void publish (std::unique_ptr<RenderedTake> take);
+    void collectRetired();
+    void setStatus (const juce::String& s);
+
+    double sampleRate = 44100.0;
+
+    // Capture ring (audio thread writes, worker reads).
+    juce::AbstractFifo captureFifo { 1 };
+    std::vector<float> captureRing;
+    std::vector<float> captureBuffer; // worker only
+    std::atomic<bool> capturing { false };
+
+    // Jobs (message thread -> worker).
+    struct Job
+    {
+        std::optional<int64_t> finishCaptureAt;
+        std::optional<juce::File> loadFile;
+        int64_t loadTimelineStart = 0;
+        std::optional<cantor::NoteList> loadNotes;
+        bool loadPersist = false;
+        std::optional<cantor::NoteList> render;
+    };
+    std::mutex jobLock;
+    Job pending;
+
+    // Results (worker -> message thread).
+    mutable std::mutex resultLock;
+    std::optional<Result> result;
+    juce::String status;
+    std::atomic<bool> busy { false };
+
+    std::shared_ptr<const TakeData> take; // worker only
+
+    // Publication of rendered audio to the audio thread.
+    std::atomic<RenderedTake*> published { nullptr };
+    std::atomic<RenderedTake*> audioInUse { nullptr };
+    std::unique_ptr<RenderedTake> current;
+    std::vector<std::unique_ptr<RenderedTake>> retired;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TakeEngine)
+};

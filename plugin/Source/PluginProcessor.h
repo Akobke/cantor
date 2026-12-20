@@ -1,0 +1,94 @@
+#pragma once
+
+#include <JuceHeader.h>
+
+#include "TakeEngine.h"
+
+/** Host integration: transfer (capture) of host input, playback of the rendered take at
+    the host timeline position, preview transport for standalone use, and state. The note
+    list and edit history live here (message thread) so they survive closing the editor. */
+class CantorAudioProcessor : public juce::AudioProcessor,
+                             public juce::ChangeBroadcaster,
+                             private juce::Timer
+{
+public:
+    CantorAudioProcessor();
+    ~CantorAudioProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return JucePlugin_Name; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 0.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock& destData) override;
+    void setStateInformation (const void* data, int sizeInBytes) override;
+
+    // ---- message-thread API for the editor -----------------------------------
+    const TakeData* getTake() const { return take.get(); }
+    const cantor::NoteList& getNotes() const { return notes; }
+
+    /** Applies an undoable edit. Returns false (and records nothing) if `edit` returns false. */
+    bool applyEdit (const std::function<bool (cantor::NoteList&)>& edit);
+    /** For continuous gestures: snapshot once at gesture start, then update freely. */
+    void beginGesture();
+    void updateDuringGesture (const cantor::NoteList& newNotes);
+    bool undo();
+    bool redo();
+    bool canUndo() const { return history.canUndo(); }
+    bool canRedo() const { return history.canRedo(); }
+
+    void setTransferArmed (bool armed);
+    bool isTransferArmed() const { return transferArmed.load(); }
+    bool isCapturing() const { return capturing.load(); }
+    void loadAudioFile (const juce::File& file);
+
+    void setPreviewPlaying (bool shouldPlay);
+    bool isPreviewPlaying() const { return previewPlaying.load(); }
+    /** Timeline sample to start preview from (and shown as the playhead when stopped). */
+    void setPreviewPosition (int64_t timelineSample) { previewPosition.store (timelineSample); }
+    int64_t getPlayheadPosition() const { return playhead.load(); }
+
+    juce::String getStatus() const;
+    double getProcessingSampleRate() const { return getSampleRate() > 0 ? getSampleRate() : 44100.0; }
+
+    static constexpr int stateVersion = 1;
+
+private:
+    void timerCallback() override;
+    void notesChanged();
+
+    TakeEngine engine;
+
+    // Message thread.
+    std::shared_ptr<const TakeData> take;
+    cantor::NoteList notes;
+    cantor::EditHistory history;
+    juce::String lastStatus;
+
+    // Audio <-> message thread flags.
+    std::atomic<bool> transferArmed { false }, capturing { false }, captureEnded { false }, captureOverflow { false };
+    std::atomic<int64_t> captureStart { 0 };
+    std::atomic<bool> previewPlaying { false };
+    std::atomic<int64_t> previewPosition { 0 }, playhead { 0 };
+
+    // Audio thread only.
+    int64_t expectedCapturePosition = 0;
+    juce::AudioBuffer<float> monoScratch;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CantorAudioProcessor)
+};

@@ -13,6 +13,8 @@ namespace
     constexpr double muteFadeSeconds = 0.005;
     constexpr double markSearchRange = 0.2;        // +- fraction of a period for correlation tracking
     constexpr double peakSnapRange = 0.08;         // +- fraction of a period for peak snapping
+    constexpr double maxPeriodRatio = 2.0;         // mark spacing accepted up to this x expected period
+    constexpr double minCrossfadeFraction = 0.5;   // of a period: shorter crossfades would click
 
     double frameF0 (const PitchTrack& track, int64_t sample)
     {
@@ -161,7 +163,7 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
     auto sourceTimeAt = [] (double u) { return u; };
 
     double u = 0.0;
-    bool wasVoiced = false;
+    bool wasVoiced = false, steppedOffMarks = false;
     while (u < (double) n)
     {
         const double t = sourceTimeAt (u);
@@ -177,25 +179,33 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
 
         if (! m.empty() && expected > 0.0 && std::abs ((double) (m[k] - ts)) <= 0.75 * expected)
         {
-            // Entering a voiced region: start exactly on a mark so unedited audio is exact.
-            if (! wasVoiced)
-            {
-                if (! grains.empty() && (double) m[k] <= grains.back().out && k + 1 < m.size())
-                    ++k;
-                u = (double) m[k]; // identity map: output == source time
-            }
-
+            // Mark spacing is the real period; the f0 track only sanity-checks it (it can be
+            // off, e.g. a sub-octave frame, on real voices). A much larger spacing is a gap
+            // between runs of marks.
+            auto inRange = [&] (double d) { return d > 0.0 && d <= maxPeriodRatio * expected; };
             auto spacingAt = [&] (size_t a, size_t b)
             {
                 const auto d = (double) (m[b] - m[a]);
-                return d > 0.5 * expected && d < 1.5 * expected ? d : expected;
+                return inRange (d) ? d : expected;
             };
+
+            // Entering a voiced region, or a new run of marks after an irregular gap: lock onto
+            // the mark so grain timing does not drift and unedited audio stays exact.
+            const bool runStart = k == 0 || ! inRange ((double) (m[k] - m[k - 1]));
+            if (! wasVoiced || ((runStart || steppedOffMarks) && (double) m[k] != u))
+            {
+                // Only ever move forward past the previous grain.
+                if (! grains.empty() && (double) m[k] <= grains.back().out && k + 1 < m.size())
+                    ++k;
+                if (grains.empty() || (double) m[k] > grains.back().out)
+                    u = (double) m[k]; // identity map: output == source time
+            }
             const double next = k + 1 < m.size() ? spacingAt (k, k + 1) : expected;
             const double prev = k > 0 ? spacingAt (k - 1, k) : expected;
             const double step = std::max (1.0, next / ratioAt (t));
+            steppedOffMarks = k + 1 >= m.size() || ! inRange ((double) (m[k + 1] - m[k]));
 
-            // Lowering pitch leaves gaps between grains; keep the level by compensating energy.
-            grains.push_back ({ u, (double) m[k], std::max (next, prev), std::sqrt (std::max (1.0, step / next)) });
+            grains.push_back ({ u, (double) m[k], std::max (next, prev), 1.0 });
             u += step;
             wasVoiced = true;
             continue;
@@ -212,32 +222,31 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
         u = nextU;
     }
 
-    // Crossfade between neighbouring grains over a shared interval so the windows sum to
-    // exactly one wherever grains are contiguous (identity, raised pitch, unvoiced). Only a
-    // lowered pitch leaves gaps between voiced grains, as TD-PSOLA requires.
-    struct Fade { double begin, length; };
+    // Each neighbouring pair (a, b) crossfades over the stretch both grains can reach, so the
+    // windows sum to exactly one (identity, raised pitch, unvoiced, moderate lowering). When
+    // that stretch gets shorter than the minimum fade (pitch lowered towards an octave), each
+    // grain keeps a fade of the minimum length at the edge of its reach and the windows start
+    // to leave a gap, as in classic TD-PSOLA. The change between the two regimes is continuous.
+    struct Fade { double outBegin, outLength, inBegin, inLength; }; // a's fade-out, b's fade-in
     auto crossfade = [&] (const Grain& a, const Grain& b) -> Fade
     {
-        const double d = b.out - a.out;
-        const double len = std::min ({ d, a.reach, b.reach });
-        if (a.reach >= unlimited && b.reach < unlimited)
-            return { b.out - len, len };          // unvoiced -> voiced: fade at the voiced end
-        return { a.out, len };                    // voiced -> anything, unvoiced -> unvoiced
+        const double lo = std::max (a.out, b.out - b.reach);
+        const double hi = std::min (b.out, a.out + a.reach);
+        const double minimum = minCrossfadeFraction * std::min ({ b.out - a.out, a.reach, b.reach });
+        if (hi - lo >= minimum)
+            return { lo, hi - lo, lo, hi - lo };
+        return { std::max (a.out, hi - minimum), minimum, std::min (b.out - minimum, lo), minimum };
     };
 
     for (size_t g = 0; g < grains.size(); ++g)
     {
         const auto& gr = grains[g];
-        const Fade in = g > 0 ? crossfade (grains[g - 1], gr) : Fade { -1.0, 0.0 };
-        const Fade outFade = g + 1 < grains.size() ? crossfade (gr, grains[g + 1]) : Fade { (double) n, 0.0 };
+        const auto in = g > 0 ? crossfade (grains[g - 1], gr) : Fade { 0, 0, -1.0, 0.0 };
+        const auto outFade = g + 1 < grains.size() ? crossfade (gr, grains[g + 1]) : Fade { (double) n, 0.0, 0, 0 };
+        const double inEnd = in.inBegin + in.inLength;
 
-        // For voiced -> voiced with a gap, this grain's fade-in sits just before its centre.
-        const bool voicedPair = g > 0 && grains[g - 1].reach < unlimited && gr.reach < unlimited;
-        const double inBegin = voicedPair ? gr.out - in.length : in.begin;
-        const double inEnd = inBegin + in.length;
-
-        const auto first = (int64_t) std::max (0.0, std::ceil (inBegin));
-        const auto last = (int64_t) std::min ((double) n - 1, std::floor (outFade.begin + outFade.length));
+        const auto first = (int64_t) std::max (0.0, std::ceil (in.inBegin));
+        const auto last = (int64_t) std::min ((double) n - 1, std::floor (outFade.outBegin + outFade.outLength));
         const double srcOffset = gr.src - gr.out;
 
         for (int64_t o = first; o <= last; ++o)
@@ -245,9 +254,9 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
             const double p = (double) o;
             double w = 1.0;
             if (p < inEnd)
-                w = in.length > 0.0 ? 0.5 * (1.0 - std::cos (M_PI * (p - inBegin) / in.length)) : 1.0;
-            else if (p > outFade.begin)
-                w = outFade.length > 0.0 ? 0.5 * (1.0 + std::cos (M_PI * (p - outFade.begin) / outFade.length)) : 1.0;
+                w = in.inLength > 0.0 ? 0.5 * (1.0 - std::cos (M_PI * (p - in.inBegin) / in.inLength)) : 1.0;
+            else if (p > outFade.outBegin)
+                w = outFade.outLength > 0.0 ? 0.5 * (1.0 + std::cos (M_PI * (p - outFade.outBegin) / outFade.outLength)) : 1.0;
             if (w <= 0.0)
                 continue;
             out[(size_t) o] += (float) (w * gr.gain) * sampleAt (x, n, p + srcOffset);

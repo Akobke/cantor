@@ -1,0 +1,59 @@
+#pragma once
+
+#include "PluginProcessor.h"
+
+#include <set>
+
+/** Piano-roll note editor: keyboard, time ruler, note blobs, original and edited pitch
+    curves, playhead. Notes are edited through the processor so every change is undoable
+    and re-rendered. */
+class NoteEditor : public juce::Component
+{
+public:
+    explicit NoteEditor (CantorAudioProcessor&);
+
+    /** Call when the processor's take or notes changed. */
+    void refresh();
+
+    /** Selected notes, or every note when nothing is selected. */
+    std::vector<uint32_t> targetIds() const;
+    const std::set<uint32_t>& getSelection() const { return selection; }
+    std::function<void()> onSelectionChanged;
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+private:
+    static constexpr float keyboardWidth = 48.0f, rulerHeight = 22.0f;
+
+    float timeToX (double seconds) const { return keyboardWidth + (float) ((seconds - viewStart) * pxPerSecond); }
+    double xToTime (float x) const { return viewStart + (x - keyboardWidth) / pxPerSecond; }
+    float midiToY (double midi) const { return rulerHeight + (float) ((viewTop - midi) * pxPerSemitone); }
+    double sampleToSeconds (int64_t s) const;
+    juce::Rectangle<float> noteBounds (const cantor::Note&) const;
+    const cantor::Note* noteAt (juce::Point<float>) const;
+    void fitView();
+    void setSelection (std::set<uint32_t>);
+
+    void paintGrid (juce::Graphics&);
+    void paintCurves (juce::Graphics&);
+    void paintNotes (juce::Graphics&);
+    void paintRulerAndKeyboard (juce::Graphics&);
+
+    CantorAudioProcessor& processor;
+    const TakeData* shownTake = nullptr;
+    std::vector<float> offsets; // edited - original pitch per analysis frame
+
+    double viewStart = 0.0, viewTop = 72.0;
+    double pxPerSecond = 120.0, pxPerSemitone = 14.0;
+
+    std::set<uint32_t> selection;
+    std::optional<uint32_t> dragAnchor;
+    cantor::NoteList dragStartNotes;
+    bool dragging = false;
+};

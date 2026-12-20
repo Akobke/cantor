@@ -3,6 +3,7 @@
 #include "cantor/Types.h"
 
 #include <optional>
+#include <tuple>
 #include <vector>
 
 namespace cantor
@@ -23,11 +24,11 @@ struct Note
 
     double pitch() const { return originalPitch + pitchShift; }
 
+    /** Exact comparison: used to detect whether an edit changed anything. */
     bool operator== (const Note& o) const
     {
-        return id == o.id && start == o.start && end == o.end && originalPitch == o.originalPitch
-            && pitchShift == o.pitchShift && driftCorrection == o.driftCorrection
-            && modulationScale == o.modulationScale && muted == o.muted;
+        return std::tie (id, start, end, originalPitch, pitchShift, driftCorrection, modulationScale, muted)
+            == std::tie (o.id, o.start, o.end, o.originalPitch, o.pitchShift, o.driftCorrection, o.modulationScale, o.muted);
     }
 };
 

@@ -1,0 +1,331 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+namespace
+{
+    constexpr int timerHz = 20;
+
+    juce::ValueTree notesToTree (const cantor::NoteList& notes)
+    {
+        juce::ValueTree tree ("Notes");
+        for (const auto& n : notes)
+        {
+            juce::ValueTree t ("Note");
+            t.setProperty ("id", (int) n.id, nullptr);
+            t.setProperty ("start", (juce::int64) n.start, nullptr);
+            t.setProperty ("end", (juce::int64) n.end, nullptr);
+            t.setProperty ("originalPitch", n.originalPitch, nullptr);
+            t.setProperty ("pitchShift", n.pitchShift, nullptr);
+            t.setProperty ("driftCorrection", n.driftCorrection, nullptr);
+            t.setProperty ("modulationScale", n.modulationScale, nullptr);
+            t.setProperty ("muted", n.muted, nullptr);
+            tree.appendChild (t, nullptr);
+        }
+        return tree;
+    }
+
+    cantor::NoteList notesFromTree (const juce::ValueTree& tree)
+    {
+        cantor::NoteList notes;
+        for (const auto& t : tree)
+        {
+            cantor::Note n;
+            n.id = (uint32_t) (int) t["id"];
+            n.start = (juce::int64) t["start"];
+            n.end = (juce::int64) t["end"];
+            n.originalPitch = t["originalPitch"];
+            n.pitchShift = t["pitchShift"];
+            n.driftCorrection = t["driftCorrection"];
+            n.modulationScale = t.getProperty ("modulationScale", 1.0);
+            n.muted = t["muted"];
+            if (n.end > n.start)
+                notes.push_back (n);
+        }
+        std::sort (notes.begin(), notes.end(), [] (const auto& a, const auto& b) { return a.start < b.start; });
+        return notes;
+    }
+}
+
+CantorAudioProcessor::CantorAudioProcessor()
+    : AudioProcessor (BusesProperties()
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    startTimerHz (timerHz);
+}
+
+CantorAudioProcessor::~CantorAudioProcessor()
+{
+    stopTimer();
+}
+
+bool CantorAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto out = layouts.getMainOutputChannelSet();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
+        return false;
+    return layouts.getMainInputChannelSet() == out;
+}
+
+void CantorAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    engine.prepare (sampleRate);
+    monoScratch.setSize (1, samplesPerBlock, false, false, true);
+}
+
+void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int numSamples = buffer.getNumSamples();
+    const int numChannels = buffer.getNumChannels();
+    const int numInputs = getTotalNumInputChannels();
+
+    for (int ch = numInputs; ch < numChannels; ++ch)
+        buffer.clear (ch, 0, numSamples);
+
+    bool hostPlaying = false;
+    int64_t hostPosition = 0;
+    if (auto* ph = getPlayHead())
+    {
+        if (auto pos = ph->getPosition())
+        {
+            hostPlaying = pos->getIsPlaying();
+            hostPosition = pos->getTimeInSamples().orFallback (0);
+        }
+    }
+
+    // ---- transfer -----------------------------------------------------------
+    if (transferArmed.load())
+    {
+        if (hostPlaying)
+        {
+            if (! capturing.load())
+            {
+                capturing.store (true);
+                captureStart.store (hostPosition);
+                expectedCapturePosition = hostPosition;
+            }
+
+            if (hostPosition != expectedCapturePosition)
+            {
+                // Jump or loop: the take must be contiguous, so end it here.
+                transferArmed.store (false);
+                capturing.store (false);
+                captureEnded.store (true);
+            }
+            else if (numSamples <= monoScratch.getNumSamples() && numInputs > 0)
+            {
+                auto* mono = monoScratch.getWritePointer (0);
+                juce::FloatVectorOperations::copy (mono, buffer.getReadPointer (0), numSamples);
+                for (int ch = 1; ch < numInputs; ++ch)
+                    juce::FloatVectorOperations::add (mono, buffer.getReadPointer (ch), numSamples);
+                if (numInputs > 1)
+                    juce::FloatVectorOperations::multiply (mono, 1.0f / (float) numInputs, numSamples);
+
+                if (! engine.pushCapture (mono, numSamples))
+                    captureOverflow.store (true);
+                expectedCapturePosition += numSamples;
+            }
+        }
+        else if (capturing.load())
+        {
+            transferArmed.store (false);
+            capturing.store (false);
+            captureEnded.store (true);
+        }
+
+        playhead.store (hostPosition);
+        return; // pass input through while recording
+    }
+
+    // ---- playback -----------------------------------------------------------
+    const bool preview = ! hostPlaying && previewPlaying.load();
+    int64_t position = hostPosition;
+    if (preview)
+        position = previewPosition.load();
+
+    if (hostPlaying || preview)
+        playhead.store (position);
+
+    const auto* rendered = engine.acquire();
+    if (rendered != nullptr && (hostPlaying || preview))
+    {
+        const auto& audio = rendered->audio;
+        const int64_t offset = position - rendered->timelineStart;
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const int64_t idx = offset + i;
+            const bool inTake = idx >= 0 && idx < (int64_t) audio.size();
+            if (! inTake && ! preview)
+                continue; // outside the take the host's audio passes through
+
+            const float s = inTake ? audio[(size_t) idx] : 0.0f;
+            for (int ch = 0; ch < numChannels; ++ch)
+                buffer.setSample (ch, i, s);
+        }
+
+        if (preview && offset + numSamples >= (int64_t) audio.size())
+            previewPlaying.store (false);
+    }
+    else if (preview)
+    {
+        buffer.clear();
+    }
+    engine.release();
+
+    if (preview)
+        previewPosition.store (position + numSamples);
+}
+
+void CantorAudioProcessor::timerCallback()
+{
+    if (captureEnded.exchange (false))
+    {
+        engine.finishCapture (captureStart.load());
+        sendChangeMessage();
+    }
+
+    if (auto result = engine.popResult())
+    {
+        take = result->take;
+        notes = std::move (result->notes);
+        history.clear();
+        sendChangeMessage();
+    }
+
+    if (getStatus() != lastStatus)
+    {
+        lastStatus = getStatus();
+        sendChangeMessage();
+    }
+}
+
+juce::String CantorAudioProcessor::getStatus() const
+{
+    if (capturing.load())
+        return "Transfer: recording...";
+    if (transferArmed.load())
+        return "Transfer armed: start host playback";
+    auto s = engine.getStatus();
+    if (captureOverflow.load())
+        s << " (capture overflow: audio was lost)";
+    return s;
+}
+
+void CantorAudioProcessor::notesChanged()
+{
+    engine.requestRender (notes);
+    sendChangeMessage();
+}
+
+bool CantorAudioProcessor::applyEdit (const std::function<bool (cantor::NoteList&)>& edit)
+{
+    auto edited = notes;
+    if (! edit (edited) || edited == notes)
+        return false;
+    history.push (notes);
+    notes = std::move (edited);
+    notesChanged();
+    return true;
+}
+
+void CantorAudioProcessor::beginGesture()
+{
+    history.push (notes);
+}
+
+void CantorAudioProcessor::updateDuringGesture (const cantor::NoteList& newNotes)
+{
+    if (newNotes == notes)
+        return;
+    notes = newNotes;
+    notesChanged();
+}
+
+bool CantorAudioProcessor::undo()
+{
+    if (! history.undo (notes))
+        return false;
+    notesChanged();
+    return true;
+}
+
+bool CantorAudioProcessor::redo()
+{
+    if (! history.redo (notes))
+        return false;
+    notesChanged();
+    return true;
+}
+
+void CantorAudioProcessor::setTransferArmed (bool armed)
+{
+    if (armed)
+    {
+        captureOverflow.store (false);
+        previewPlaying.store (false);
+        engine.beginCapture();
+    }
+    else if (capturing.load())
+    {
+        capturing.store (false);
+        captureEnded.store (true);
+    }
+    transferArmed.store (armed);
+    sendChangeMessage();
+}
+
+void CantorAudioProcessor::loadAudioFile (const juce::File& file)
+{
+    engine.loadFile (file, 0, std::nullopt, true);
+}
+
+void CantorAudioProcessor::setPreviewPlaying (bool shouldPlay)
+{
+    previewPlaying.store (shouldPlay);
+    sendChangeMessage();
+}
+
+void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    juce::ValueTree state ("CantorState");
+    state.setProperty ("version", stateVersion, nullptr);
+    if (take != nullptr)
+    {
+        state.setProperty ("takeFile", take->file.getFullPathName(), nullptr);
+        state.setProperty ("timelineStart", (juce::int64) take->timelineStart, nullptr);
+        state.setProperty ("sampleRate", take->sampleRate, nullptr);
+        state.appendChild (notesToTree (notes), nullptr);
+    }
+
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void CantorAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr)
+        return;
+
+    const auto state = juce::ValueTree::fromXml (*xml);
+    if (! state.hasType ("CantorState") || (int) state["version"] > stateVersion)
+        return;
+
+    const juce::File file (state["takeFile"].toString());
+    if (! file.existsAsFile())
+        return;
+
+    engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false);
+}
+
+juce::AudioProcessorEditor* CantorAudioProcessor::createEditor()
+{
+    return new CantorAudioProcessorEditor (*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new CantorAudioProcessor();
+}
