@@ -588,6 +588,84 @@ TEST ("edge: sample-rate change after a take is recorded")
     }
 }
 
+TEST ("qa2: scale survives a state round trip; Sprint 1 states load as chromatic")
+{
+    Proc p;
+    for (int type = 0; type < 4; ++type)
+        for (int root : { 0, 7, 11 })
+        {
+            p.setScale ({ (cantor::Scale::Type) type, root, (uint16_t) 0xa51 });
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            Proc q;
+            q.setStateInformation (mb.getData(), (int) mb.getSize());
+            const auto s = q.getScale();
+            CHECK_MSG ((int) s.type == type && s.root == root && s.customMask == 0xa51, "scale %d/%d came back as %d/%d/%03x", type, root, (int) s.type, s.root, s.customMask);
+        }
+
+    juce::XmlElement old ("CantorState"); // as written by Sprint 1
+    old.setAttribute ("version", 1);
+    juce::MemoryBlock mb;
+    juce::AudioProcessor::copyXmlToBinary (old, mb);
+    p.setStateInformation (mb.getData(), (int) mb.getSize());
+    CHECK (p.getScale().type == cantor::Scale::Type::chromatic && p.getScale().mask() == 0xfff);
+}
+
+TEST ("qa2: a gesture records one undo step, and none when nothing changes")
+{
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    CHECK (transfer (p, head, melody (44100.0), 0, "2048"));
+    rememberTake (p);
+    const auto original = p.getNotes();
+    if (original.empty()) return;
+    p.beginGesture();
+    p.updateDuringGesture (original);
+    CHECK (! p.canUndo());
+    for (double shift : { 1.0, 2.0, 3.0 })
+    {
+        auto n = original;
+        n[0].pitchShift = shift;
+        p.updateDuringGesture (n);
+    }
+    CHECK (p.undo() && p.getNotes() == original && ! p.canUndo() && p.canRedo());
+    p.beginGesture(); // an idle click must not drop the redo step either
+    p.updateDuringGesture (original);
+    CHECK (p.redo() && p.getNotes()[0].pitchShift == 3.0);
+}
+
+// An edit made while the next take is still being analysed belongs to the old take.
+TEST ("qa2: edit during analysis of a new take must not be rendered onto it")
+{
+    auto file = juce::File::createTempFile (".wav");
+    std::vector<float> x;
+    const auto m = melody (44100.0);
+    while (x.size() < (size_t) (120 * 44100)) x.insert (x.end(), m.begin(), m.end());
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (file.createOutputStream().release(), 44100.0, 1, 24, {}, 0));
+        const float* ch[] = { x.data() };
+        w->writeFromFloatArrays (ch, 1, (int) x.size());
+    }
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    CHECK (transfer (p, head, m, 0, "2048"));
+    rememberTake (p);
+    const auto* first = p.getTake();
+    p.loadAudioFile (file);
+    for (int i = 0; i < 400 && ! p.getStatus().startsWith ("Analysing"); ++i) pump (5);
+    CHECK_MSG (p.getStatus().startsWith ("Analysing") && p.getTake() == first, "could not hit the analysis window");
+    p.applyEdit ([] (cantor::NoteList& n) { for (auto& k : n) k.pitchShift = 7.0; return true; });
+    for (int i = 0; i < 1000 && p.getTake() == first; ++i) pump (20);
+    rememberTake (p);
+    CHECK (p.getTake() != first);
+    pump (800); // let a stale render, if any, be published
+    CHECK_MSG (waitForPlayback (p, head, 0, expectedRender (*p.getTake(), p.getNotes()), 3000), "new take plays with the previous take's edits");
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;

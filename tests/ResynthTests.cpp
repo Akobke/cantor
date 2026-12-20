@@ -240,6 +240,10 @@ TEST ("render: incremental update equals full render")
     step ("all down", [] (NoteList& l) { for (auto& m : l) m.pitchShift -= 7.0; }, n);
     step ("split", [&] (NoteList& l) { NoteOps::split (l, a.track, l[1].id, (l[1].start + l[1].end) / 2); }, n);
     step ("back", [&] (NoteList& l) { l = a.notes; }, n);
+    step ("early edit", [] (NoteList& l) { l[0].pitchShift = -2.0; }, phrase);
+    step ("later edit", [] (NoteList& l) { l[3].pitchShift = 2.0; }, phrase);
+    step ("first again", [] (NoteList& l) { l[0].pitchShift = -11.3; }, phrase);
+    step ("reset", [&] (NoteList& l) { l = a.notes; }, n);
     step ("nothing", [] (NoteList&) {}, 0);
     CHECK_MSG (signals::snrDb (x, audio) > 100.0, "undoing everything gives %.1f dB", signals::snrDb (x, audio));
 }

@@ -135,6 +135,14 @@ PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, dou
             frame[(size_t) i] = (s >= 0 && s < numSamples) ? samples[s] : 0.0f;
         }
 
+        // A DC offset would pass the silence gate and swamp the tiny differences below.
+        double mean = 0.0;
+        for (const float v : frame)
+            mean += v;
+        mean /= frameLen;
+        for (float& v : frame)
+            v -= (float) mean;
+
         prefix[0] = 0.0;
         for (int i = 0; i < frameLen; ++i)
             prefix[(size_t) i + 1] = prefix[(size_t) i] + (double) frame[(size_t) i] * frame[(size_t) i];

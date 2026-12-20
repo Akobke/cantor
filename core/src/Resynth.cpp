@@ -224,7 +224,9 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
             }
             const double next = k + 1 < m.size() ? spacingAt (k, k + 1) : expected;
             const double prev = k > 0 ? spacingAt (k - 1, k) : expected;
-            const double step = std::max (1.0, next / ratioAt (t));
+            double step = std::max (1.0, next / ratioAt (t));
+            if (voicedF0 ((int64_t) std::lround (u + step)) <= 0.0)
+                step = std::min (step, next); // leave the phrase promptly, whatever the edit
             steppedOffMarks = k + 1 >= m.size() || ! inRange ((double) (m[k + 1] - m[k]));
 
             grains.push_back ({ u, (double) m[k], std::max (next, prev), 1.0 });
@@ -237,7 +239,8 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
         wasVoiced = false;
 
         // Enter voiced mode on the next mark if it falls within this hop.
-        double nextU = u + unvoicedHop;
+        // Unvoiced grains sit on a fixed grid, so a phrase never depends on edits before it.
+        double nextU = (std::floor (u / unvoicedHop) + 1.0) * unvoicedHop;
         auto up = std::upper_bound (m.begin(), m.end(), ts);
         if (up != m.end() && (double) *up < sourceTimeAt (nextU) && voicedF0 (*up) > 0.0)
             nextU = (double) *up;

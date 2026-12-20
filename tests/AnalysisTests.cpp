@@ -231,6 +231,26 @@ TEST ("analysis: breath gives no notes, a low soft voice does")
     for (size_t i = 0; i < x.size(); ++i) x[i] = 0.05f * x[i] + 0.2f * hiss[i];
     const auto a = analyse (x.data(), (int64_t) x.size(), sr);
     CHECK_MSG (a.notes.size() == 1 && std::abs (a.notes[0].originalPitch - hzToMidi (82.4)) < 0.1, "%zu notes", a.notes.size());
+
+    // Breathy singing, 6 dB harmonics to noise.
+    for (double hz : { 260.0, 440.0, 700.0 })
+    {
+        auto v = signals::voice (sr, 1.0, [hz] (double) { return hz; });
+        const auto noise = signals::noise (sr, 1.0, 0.5f, 7);
+        const double g = signals::rms (v, 0, v.size()) / signals::rms (noise, 0, noise.size()) * 0.5;
+        for (size_t i = 0; i < v.size(); ++i) v[i] += (float) g * noise[i];
+        const auto b = analyse (v.data(), (int64_t) v.size(), sr);
+        double covered = 0.0;
+        for (const auto& note : b.notes) covered += (double) (note.end - note.start) / sr;
+        CHECK_MSG (covered > 0.9, "breathy %.0f Hz: %.2f s in notes", hz, covered);
+    }
+}
+
+TEST ("analysis: DC offset in silence gives no notes")
+{
+    auto x = signals::noise (44100.0, 1.0, 1e-5f);
+    for (auto& v : x) v += 0.0025f;
+    CHECK (analyse (x.data(), (int64_t) x.size(), 44100.0).notes.empty());
 }
 
 // BL-013
@@ -246,7 +266,7 @@ TEST ("segmenter: repeated notes split at level dips, tremolo does not")
         for (double dip : { 0.4, 0.8 })
             if (std::abs (t - dip) < 0.04) gain = std::min (gain, 0.2 + 0.8 * std::abs (t - dip) / 0.04);
         x[i] *= (float) gain;
-        y[i] *= (float) (0.75 + 0.25 * std::sin (2 * M_PI * 5.5 * t)); // 6 dB tremolo
+        y[i] *= (float) (0.7 + 0.3 * std::sin (2 * M_PI * 5.5 * t)); // 8 dB tremolo
     }
     const auto notes = analyse (x.data(), (int64_t) x.size(), sr).notes;
     CHECK_MSG (notes.size() == 3, "%zu notes", notes.size());
@@ -254,6 +274,15 @@ TEST ("segmenter: repeated notes split at level dips, tremolo does not")
         CHECK_MSG (std::abs ((double) notes[1].start / sr - 0.4) < 0.015 && std::abs ((double) notes[2].start / sr - 0.8) < 0.015,
                    "splits at %.3f, %.3f", (double) notes[1].start / sr, (double) notes[2].start / sr);
     CHECK (analyse (y.data(), (int64_t) y.size(), sr).notes.size() == 1);
+
+    // A reverb tail that flutters by 14 dB, more than 24 dB below the note, is not new notes.
+    auto z = signals::voice (sr, 2.0, [] (double) { return 220.0; });
+    for (size_t i = 0; i < z.size(); ++i)
+    {
+        const double t = (double) i / sr;
+        z[i] *= (float) (t < 0.8 ? 1.0 : 0.04 * (0.6 + 0.4 * std::cos (2 * M_PI * 4.0 * (t - 0.8))));
+    }
+    CHECK_MSG (analyse (z.data(), (int64_t) z.size(), sr).notes.size() == 1, "%zu notes with tail", analyse (z.data(), (int64_t) z.size(), sr).notes.size());
 }
 
 // BL-014

@@ -53,7 +53,9 @@ public:
         re-segmented (project reload). `persist` saves a copy into the takes folder. */
     void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
                    double notesSampleRate = 0.0);
-    void requestRender (const cantor::NoteList& notes);
+    /** `forTake` is the take the notes belong to; the request is dropped if another take has
+        replaced it by the time it is handled. */
+    void requestRender (const cantor::NoteList& notes, std::shared_ptr<const TakeData> forTake);
 
     struct Result
     {
@@ -101,6 +103,7 @@ private:
         double loadNotesRate = 0.0;
         bool conform = false;
         std::optional<cantor::NoteList> render;
+        std::shared_ptr<const TakeData> renderTake;
     };
     std::mutex jobLock;
     Job pending;

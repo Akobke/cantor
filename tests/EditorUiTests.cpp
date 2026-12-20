@@ -92,6 +92,19 @@ struct Rig
         c->mouseDoubleClick (event (c, at, at, {}, 2, false));
         pumpMs (60);
     }
+    /** Slider in the same toolbar row directly right of the label with this text. */
+    juce::Slider* slider (const juce::String& label)
+    {
+        juce::Slider* best = nullptr;
+        for (auto* c : editor->getChildren())
+            if (auto* l = dynamic_cast<juce::Label*> (c); l != nullptr && l->getText() == label)
+                for (auto* o : editor->getChildren())
+                    if (auto* sl = dynamic_cast<juce::Slider*> (o))
+                        if (sl->getX() >= l->getRight() && (best == nullptr || sl->getX() < best->getX()))
+                            best = sl;
+        CHECK_MSG (best != nullptr, "no slider '%s'", label.toRawUTF8());
+        return best;
+    }
     void wheel (juce::Point<float> at, float dx, float dy, ModifierKeys mods = {})
     {
         juce::MouseWheelDetails w { dx, dy, false, true, false };
@@ -169,6 +182,12 @@ TEST ("ui: drag notes with snap, fine drag, scale snap, undo and redo")
     // A drag that returns no change must not leave an empty undo step.
     r.click (r.at (2));
     CHECK (! r.enabled ("Undo"));
+    r.drag (r.at (2), r.at (2) + juce::Point<float> (40.0f, 4.0f)); // a third of a semitone snaps back
+    CHECK (r.note (2).pitch() == 55.0 || r.note (2).pitchShift == 0.0);
+    if (r.note (2).pitchShift == 0.0)
+        CHECK (! r.enabled ("Undo"));
+    else
+        r.pressButton ("Undo");
 
     r.p.setScale ({ cantor::Scale::Type::major, 0 });
     r.drag (r.at (0), r.at (0) - juce::Point<float> (0, 1.2f * semitonePx)); // 57 + 1.2 -> B (59), not A#
@@ -247,6 +266,52 @@ TEST ("ui: correct pitch, custom scale keys, zoom, scroll, playhead")
     juce::MidiBuffer m;
     r.p.processBlock (b, m);
     CHECK (r.p.getPlayheadPosition() == 0 && r.p.isPreviewPlaying());
+}
+
+TEST ("ui: sliders, space bar, horizontal scroll, pitch zoom, keyboard focus, transfer button")
+{
+    Rig r;
+    if (r.p.getNotes().size() != 4) { CHECK (false); return; }
+    CHECK (r.roll->getWantsKeyboardFocus());
+
+    // Sliders act on the selection; one drag is one undo step.
+    r.click (r.at (1));
+    auto* mod = r.slider ("Modulation");
+    mod->onDragStart();
+    for (double v : { 80.0, 40.0, 0.0 }) mod->setValue (v, juce::sendNotificationSync);
+    mod->onDragEnd();
+    pumpMs (60);
+    CHECK (r.note (1).modulationScale == 0.0 && r.note (0).modulationScale == 1.0);
+    r.pressButton ("Undo");
+    CHECK (r.note (1).modulationScale == 1.0 && ! r.enabled ("Undo"));
+    CHECK_MSG (mod->getValue() == 100.0, "slider shows %.0f after undo", mod->getValue());
+
+    // With nothing selected they act on every note; typed values are undoable too.
+    r.click ({ 600.0f, 120.0f });
+    r.slider ("Drift corr.")->setValue (50.0, juce::sendNotificationSync);
+    pumpMs (60);
+    for (size_t i = 0; i < 4; ++i) CHECK (r.note (i).driftCorrection == 0.5);
+    r.pressButton ("Undo");
+    for (size_t i = 0; i < 4; ++i) CHECK (r.note (i).driftCorrection == 0.0);
+
+    r.press (juce::KeyPress (juce::KeyPress::spaceKey));
+    CHECK (r.p.isPreviewPlaying());
+    r.press (juce::KeyPress (juce::KeyPress::spaceKey));
+    CHECK (! r.p.isPreviewPlaying());
+
+    auto before = r.at (1);
+    r.wheel (before, 0.0f, -0.25f, ModifierKeys::shiftModifier);
+    CHECK_MSG (std::abs (r.at (1).x - (before.x - 100.0f)) < 1.0f, "scrolled by %.1f px", r.at (1).x - before.x);
+    before = r.at (1);
+    const float height = r.roll->noteBounds (r.note (1)).getHeight();
+    r.wheel (before, 0.0f, 0.25f, ModifierKeys::altModifier);
+    CHECK (r.roll->noteBounds (r.note (1)).getHeight() > 1.3f * height);
+    CHECK_MSG (std::abs (r.at (1).y - before.y) < 1.0f, "pitch zoom moved anchor by %.1f px", r.at (1).y - before.y);
+
+    r.pressButton ("Transfer");
+    CHECK (r.p.isTransferArmed());
+    r.pressButton ("Transfer");
+    CHECK (! r.p.isTransferArmed());
 }
 
 // Visual check on a recording: CANTOR_UI_VOCAL=<file> with CANTOR_UI_SNAPSHOTS.

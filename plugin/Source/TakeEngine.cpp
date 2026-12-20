@@ -172,10 +172,11 @@ void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::o
     notify();
 }
 
-void TakeEngine::requestRender (const cantor::NoteList& notes)
+void TakeEngine::requestRender (const cantor::NoteList& notes, std::shared_ptr<const TakeData> forTake)
 {
     std::lock_guard<std::mutex> l (jobLock);
     pending.render = notes;
+    pending.renderTake = std::move (forTake);
     notify();
 }
 
@@ -278,13 +279,13 @@ void TakeEngine::run()
         if (job.conform && ! job.loadFile && ! job.finishCaptureAt)
             conformToRate();
 
-        if (job.render && take != nullptr)
+        if (job.render && take != nullptr && job.renderTake == take)
         {
             // Let rapid edits (dragging) coalesce into one render.
             wait (renderCoalesceMs);
             {
                 std::lock_guard<std::mutex> l (jobLock);
-                if (pending.render && ! pending.loadFile && ! pending.finishCaptureAt)
+                if (pending.render && pending.renderTake == take && ! pending.loadFile && ! pending.finishCaptureAt)
                 {
                     job.render = std::move (pending.render);
                     pending.render.reset();

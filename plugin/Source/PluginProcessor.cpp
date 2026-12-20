@@ -239,7 +239,7 @@ juce::String CantorAudioProcessor::getStatus() const
 
 void CantorAudioProcessor::notesChanged()
 {
-    engine.requestRender (notes);
+    engine.requestRender (notes, take);
     sendChangeMessage();
 }
 

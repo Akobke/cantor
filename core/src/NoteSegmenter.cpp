@@ -80,11 +80,16 @@ namespace
 namespace
 {
     /** Frames (relative to `r.begin`) where the level dips by `dipDb` below the peaks on both
-        sides, at least `minFrames` from the region's ends and from each other. */
-    std::vector<size_t> levelDips (const PitchTrack& track, Range r, double dipDb, size_t minFrames)
+        sides, which must be within `floorDb` of the region's peak, at least `minFrames` from the region's ends and from each other. */
+    std::vector<size_t> levelDips (const PitchTrack& track, Range r, double dipDb, double floorDb, size_t minFrames)
     {
         const size_t len = r.end - r.begin;
         auto db = [&] (size_t k) { return 20.0 * std::log10 (std::max (1e-6f, track.frames[r.begin + k].rms)); };
+
+        double regionPeak = -200.0;
+        for (size_t k = 0; k < len; ++k)
+            regionPeak = std::max (regionPeak, db (k));
+        const double floor = regionPeak - floorDb;
 
         std::vector<size_t> dips;
         size_t start = 0, low = 0;
@@ -94,11 +99,11 @@ namespace
         {
             const double level = db (k);
             if (! falling && level > peak) peak = level;
-            if (! falling && level < peak - dipDb) { falling = true; lowest = level; low = k; }
+            if (! falling && peak > floor && level < peak - dipDb) { falling = true; lowest = level; low = k; }
             if (! falling)
                 continue;
             if (level < lowest) { lowest = level; low = k; }
-            if (level > lowest + dipDb)
+            if (level > lowest + dipDb && level > floor)
             {
                 if (low - start >= minFrames && len - low >= minFrames)
                 {
@@ -120,15 +125,28 @@ void NoteSegmenter::rejectUnclear (PitchTrack& track, NoteList& notes) const
         const auto a = (size_t) std::max<int64_t> (0, (note.start + track.hop - 1) / track.hop);
         const auto b = std::min (track.frames.size(), (size_t) ((note.end + track.hop - 1) / track.hop));
         std::vector<float> confidence;
+        std::vector<double> steps;
         for (size_t i = a; i < b; ++i)
-            if (track.isVoiced (i))
-                confidence.push_back (track.frames[i].confidence);
+        {
+            if (! track.isVoiced (i))
+                continue;
+            confidence.push_back (track.frames[i].confidence);
+            if (i > a && track.isVoiced (i - 1))
+                steps.push_back (100.0 * std::abs (track.midi (i) - track.midi (i - 1)));
+        }
         if (confidence.empty())
             return true;
         auto p90 = confidence.begin() + (ptrdiff_t) (confidence.size() * 9 / 10);
         std::nth_element (confidence.begin(), p90, confidence.end());
         if (*p90 >= (midiToHz (note.originalPitch) < params.lowPitchHz ? params.clearPitchLow : params.clearPitch))
             return false;
+        if ((double) (note.end - note.start) >= params.smoothMinSeconds * track.sampleRate && ! steps.empty())
+        {
+            auto p80 = steps.begin() + (ptrdiff_t) (steps.size() * 8 / 10);
+            std::nth_element (steps.begin(), p80, steps.end());
+            if (*p80 < params.smoothStepCents)
+                return false;
+        }
         for (size_t i = a; i < b; ++i)
             track.frames[i].f0 = 0.0;
         return true;
@@ -211,7 +229,7 @@ NoteList NoteSegmenter::segment (const PitchTrack& track) const
         }
         // Repeated notes: add level dips that are not already close to a pitch split.
         const size_t dipFrames = toFrames (params.dipMinNoteSeconds);
-        for (const size_t dip : levelDips (track, region, params.dipDb, dipFrames))
+        for (const size_t dip : levelDips (track, region, params.dipDb, params.dipFloorDb, dipFrames))
             if (std::none_of (boundaries.begin(), boundaries.end(), [&] (size_t b) { return (b > dip ? b - dip : dip - b) < dipFrames; }))
                 boundaries.push_back (dip);
         std::sort (boundaries.begin(), boundaries.end());

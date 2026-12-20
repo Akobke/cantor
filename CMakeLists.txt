@@ -136,3 +136,8 @@ target_link_libraries(qa_audio_quality PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 add_test(NAME qa_audio_quality COMMAND qa_audio_quality)
+
+add_executable(qa_sprint2 tests/TestMain.cpp tests/qa_sprint2.cpp)
+target_link_libraries(qa_sprint2 PRIVATE cantor_core)
+target_include_directories(qa_sprint2 PRIVATE tests)
+add_test(NAME qa_sprint2 COMMAND qa_sprint2)
