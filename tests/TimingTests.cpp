@@ -347,3 +347,25 @@ TEST ("timing: a squeezed note too short to halve is not split; moves never reve
     good[0].start = 1000; good[0].end = 2000; good[0].outStart = 1500; good[0].outEnd = 2600;
     CHECK (NoteOps::validateTiming (good, 10000) && good[0].isRetimed());
 }
+
+// QA (Sprint 3) P1: a note moved (or stretched) and put back, then split, gave two overlapping notes.
+TEST ("timing: a note put back where it was is unmoved, and splits like one")
+{
+    PitchTrack track;
+    track.frames.assign (2000, PitchFrame { 200.0, 1.0f, 0.1f });
+    NoteList l (1);
+    l[0].id = 1; l[0].start = 22050; l[0].end = 66150;
+    const int64_t length = 200000, minLength = 882;
+    CHECK (NoteOps::moveTime (l, { 1 }, 8820, length, minLength) == 8820);
+    CHECK (NoteOps::moveTime (l, { 1 }, -8820, length, minLength) == -8820);
+    CHECK (l[0].outStart == Note::unmoved && l[0].outEnd == Note::unmoved);
+    CHECK (NoteOps::resizeTime (l, 1, true, 80000, length, minLength));
+    CHECK (NoteOps::resizeTime (l, 1, true, 66150, length, minLength));
+    CHECK (l[0].outStart == Note::unmoved && l[0].outEnd == Note::unmoved);
+
+    // Even with stale explicit times equal to the source (older data), split gives unmoved halves.
+    l[0].outStart = 22050; l[0].outEnd = 66150;
+    CHECK (NoteOps::split (l, track, 1, 44100));
+    CHECK (l.size() == 2 && l[0].outputEnd() == 44100 && l[1].outputStart() == 44100);
+    CHECK (! l[0].isRetimed() && ! l[1].isRetimed());
+}

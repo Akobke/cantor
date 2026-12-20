@@ -148,6 +148,18 @@ double TimeMap::stretchAt (double t) const
     return b.src > a.src ? (b.out - a.out) / (b.src - a.src) : 1.0;
 }
 
+namespace
+{
+    /** A note sounding exactly where it was sung goes back to "unmoved", so no stale output
+        times are carried into later edits (QA P1: a split copied them into both halves). */
+    void normaliseTiming (NoteList& notes)
+    {
+        for (auto& n : notes)
+            if (! n.isRetimed())
+                n.outStart = n.outEnd = Note::unmoved;
+    }
+}
+
 namespace NoteOps
 {
     uint32_t nextId (const NoteList& notes)
@@ -178,12 +190,15 @@ namespace NoteOps
         Note right = *it;
         left.end = position;
         right.start = position;
+        left.outStart = left.outEnd = right.outStart = right.outEnd = Note::unmoved;
         if (it->isRetimed()) // the output split point divides the note in the same proportion
         {
             const auto cut = it->outputStart() + (int64_t) std::llround ((double) (position - it->start)
                                  * (double) (it->outputEnd() - it->outputStart()) / (double) (it->end - it->start));
             if (cut - it->outputStart() < minLength || it->outputEnd() - cut < minLength)
                 return false; // a squeezed note: one half would be too short where it sounds
+            left.outStart = it->outputStart();
+            right.outEnd = it->outputEnd();
             left.outEnd = right.outStart = cut;
         }
         right.id = nextId (notes);
@@ -281,6 +296,7 @@ namespace NoteOps
             if (start != b.outputStart() || end != b.outputEnd())
                 n.outStart = start, n.outEnd = end;
         }
+        normaliseTiming (notes);
         return delta;
     }
 
@@ -315,6 +331,7 @@ namespace NoteOps
             n.outEnd = n.outputEnd();
             n.outStart = position;
         }
+        normaliseTiming (notes);
         return true;
     }
 
