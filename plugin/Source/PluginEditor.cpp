@@ -2,7 +2,7 @@
 
 namespace
 {
-    constexpr int toolbarHeight = 40;
+    constexpr int toolbarHeight = 72;
     constexpr int playheadRefreshHz = 30;
 
     void setupSlider (juce::Slider& s, double min, double max, double value, const juce::String& suffix)
@@ -13,6 +13,18 @@ namespace
         s.setValue (value, juce::dontSendNotification);
         s.setTextValueSuffix (suffix);
     }
+
+    /** Editor preferences shared by all instances (not project state). */
+    std::unique_ptr<juce::PropertiesFile> openSettings()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Editor";
+        o.folderName = "Cantor";
+        o.filenameSuffix = ".settings";
+        o.osxLibrarySubFolder = "Application Support";
+        return std::make_unique<juce::PropertiesFile> (o);
+    }
+    constexpr const char* loadFolderKey = "loadFolder";
 }
 
 CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
@@ -20,7 +32,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
 {
     for (auto* c : std::initializer_list<juce::Component*> { &transferButton, &loadButton, &playButton, &undoButton, &redoButton,
                                                               &mergeButton, &muteButton, &correctButton, &correctStrength,
-                                                              &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
+                                                              &keyLabel, &keyBox, &scaleBox, &strengthLabel, &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
                                                               &statusLabel, &noteEditor })
         addAndMakeVisible (c);
 
@@ -30,12 +42,15 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
 
     loadButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Load vocal", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.mp3");
+        chooser = std::make_unique<juce::FileChooser> ("Load vocal", juce::File (openSettings()->getValue (loadFolderKey)), "*.wav;*.aif;*.aiff;*.flac;*.mp3");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc)
                               {
-                                  if (fc.getResult().existsAsFile())
-                                      audioProcessor.loadAudioFile (fc.getResult());
+                                  const auto file = fc.getResult();
+                                  if (! file.existsAsFile())
+                                      return;
+                                  openSettings()->setValue (loadFolderKey, file.getParentDirectory().getFullPathName());
+                                  audioProcessor.loadAudioFile (file);
                               });
     };
 
@@ -58,6 +73,12 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
         noteEditor.keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
     };
 
+    keyBox.addItemList ({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1);
+    scaleBox.addItemList ({ "Chromatic", "Major", "Minor", "Custom" }, 1);
+    scaleBox.setTooltip ("Notes that Correct Pitch and dragging snap to. Custom: click piano keys to choose them.");
+    keyBox.onChange = scaleBox.onChange = [this] { scaleChosen(); };
+    syncScaleBoxes();
+
     setupSlider (correctStrength, 0.0, 100.0, 100.0, "%");
     correctButton.onClick = [this]
     {
@@ -67,14 +88,15 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
         {
             for (auto& n : notes)
                 if (std::find (ids.begin(), ids.end(), n.id) != ids.end())
-                    n.pitchShift = cantor::NoteOps::centreCorrectionShift (n, strength);
+                    n.pitchShift = cantor::NoteOps::centreCorrectionShift (n, strength, audioProcessor.getScale());
             return true;
         });
     };
 
     setupSlider (driftSlider, 0.0, 100.0, 0.0, "%");
     setupSlider (modulationSlider, 0.0, 200.0, 100.0, "%");
-    driftSlider.onDragStart = modulationSlider.onDragStart = [this] { audioProcessor.beginGesture(); };
+    driftSlider.onDragStart = modulationSlider.onDragStart = [this] { sliderDragging = true; audioProcessor.beginGesture(); };
+    driftSlider.onDragEnd = modulationSlider.onDragEnd = [this] { sliderDragging = false; };
     driftSlider.onValueChange = [this] { editTargets ([v = driftSlider.getValue() / 100.0] (cantor::Note& n) { n.driftCorrection = v; }); };
     modulationSlider.onValueChange = [this] { editTargets ([v = modulationSlider.getValue() / 100.0] (cantor::Note& n) { n.modulationScale = v; }); };
 
@@ -89,6 +111,14 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     setSize (1150, 650);
     startTimerHz (playheadRefreshHz);
     updateButtons();
+
+    // Standalone: open the audio file given on the command line.
+    if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone && p.getTake() == nullptr)
+    {
+        const auto path = juce::JUCEApplicationBase::getCommandLineParameters().trim().unquoted();
+        if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
+            p.loadAudioFile (juce::File (path));
+    }
 }
 
 CantorAudioProcessorEditor::~CantorAudioProcessorEditor()
@@ -99,8 +129,7 @@ CantorAudioProcessorEditor::~CantorAudioProcessorEditor()
 void CantorAudioProcessorEditor::editTargets (const std::function<void (cantor::Note&)>& edit)
 {
     // Slider changes by keyboard/text arrive without a drag gesture: make them undoable too.
-    const bool inGesture = driftSlider.isMouseButtonDown() || modulationSlider.isMouseButtonDown();
-    if (! inGesture)
+    if (! sliderDragging)
         audioProcessor.beginGesture();
 
     const auto ids = noteEditor.targetIds();
@@ -124,6 +153,25 @@ void CantorAudioProcessorEditor::syncExpressionSliders()
     }
 }
 
+void CantorAudioProcessorEditor::scaleChosen()
+{
+    auto scale = audioProcessor.getScale();
+    const auto type = (cantor::Scale::Type) scaleBox.getSelectedItemIndex();
+    if (type == cantor::Scale::Type::custom && scale.type != type)
+        scale.customMask = scale.mask(); // start from the scale that was showing
+    scale.type = type;
+    scale.root = keyBox.getSelectedItemIndex();
+    audioProcessor.setScale (scale);
+}
+
+void CantorAudioProcessorEditor::syncScaleBoxes()
+{
+    const auto scale = audioProcessor.getScale();
+    keyBox.setSelectedItemIndex (scale.root, juce::dontSendNotification);
+    scaleBox.setSelectedItemIndex ((int) scale.type, juce::dontSendNotification);
+    keyBox.setEnabled (scale.type == cantor::Scale::Type::major || scale.type == cantor::Scale::Type::minor);
+}
+
 void CantorAudioProcessorEditor::updateButtons()
 {
     const bool hasTake = audioProcessor.getTake() != nullptr;
@@ -143,6 +191,7 @@ void CantorAudioProcessorEditor::updateButtons()
 void CantorAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     noteEditor.refresh();
+    syncScaleBoxes();
     syncExpressionSliders();
     updateButtons();
 }
@@ -150,7 +199,7 @@ void CantorAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster
 void CantorAudioProcessorEditor::timerCallback()
 {
     // Playhead and transport state change on the audio thread.
-    noteEditor.repaint();
+    noteEditor.updatePlayhead();
     updateButtons();
 }
 
@@ -162,7 +211,8 @@ void CantorAudioProcessorEditor::paint (juce::Graphics& g)
 void CantorAudioProcessorEditor::resized()
 {
     auto area = getLocalBounds();
-    auto bar = area.removeFromTop (toolbarHeight).reduced (6, 7);
+    auto toolbar = area.removeFromTop (toolbarHeight).reduced (6, 5);
+    auto bar = toolbar.removeFromTop (toolbar.getHeight() / 2).reduced (0, 2);
 
     auto place = [&bar] (juce::Component& c, int width, int gap = 4)
     {
@@ -177,13 +227,20 @@ void CantorAudioProcessorEditor::resized()
     place (redoButton, 52, 14);
     place (mergeButton, 58);
     place (muteButton, 52, 14);
-    place (correctButton, 96);
-    place (correctStrength, 120, 14);
-    place (driftLabel, 70, 0);
-    place (driftSlider, 120, 10);
-    place (modulationLabel, 74, 0);
-    place (modulationSlider, 120, 10);
     statusLabel.setBounds (bar);
+
+    bar = toolbar.reduced (0, 2);
+    const int sliderWidth = juce::jlimit (90, 160, (bar.getWidth() - 490) / 3);
+    place (keyLabel, 32, 0);
+    place (keyBox, 58);
+    place (scaleBox, 100, 8);
+    place (correctButton, 94, 6);
+    place (strengthLabel, 58, 0);
+    place (correctStrength, sliderWidth, 8);
+    place (driftLabel, 66, 0);
+    place (driftSlider, sliderWidth, 8);
+    place (modulationLabel, 72, 0);
+    place (modulationSlider, sliderWidth, 0);
 
     noteEditor.setBounds (area);
 }

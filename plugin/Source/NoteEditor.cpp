@@ -7,6 +7,7 @@ namespace
         const juce::Colour background { 0xff1b1d22 }, blackKeyRow { 0xff17191d }, gridLine { 0xff2a2d34 };
         const juce::Colour note { 0xffd9893b }, noteSelected { 0xfff2b45c }, noteMuted { 0xff5a5d66 };
         const juce::Colour originalCurve { 0x60ffffff }, editedCurve { 0xff7fd4ff }, playhead { 0xffff5a5a };
+        const juce::Colour outOfScale { 0xff121317 }, keyInScale { 0xff7fd4ff };
         const juce::Colour ruler { 0xff25282f }, text { 0xffb8bcc6 };
     }
 
@@ -55,8 +56,24 @@ void NoteEditor::refresh()
     repaint();
 }
 
+void NoteEditor::updatePlayhead()
+{
+    const auto position = processor.getPlayheadPosition();
+    if (position == shownPlayhead)
+        return;
+    shownPlayhead = position;
+    repaint();
+}
+
+void NoteEditor::resized()
+{
+    if (fitPending)
+        fitView();
+}
+
 void NoteEditor::fitView()
 {
+    fitPending = getHeight() <= (int) rulerHeight;
     viewStart = 0.0;
     if (shownTake == nullptr || shownTake->analysis.notes.empty())
         return;
@@ -135,13 +152,15 @@ void NoteEditor::paint (juce::Graphics& g)
 
 void NoteEditor::paintGrid (juce::Graphics& g)
 {
+    const auto scale = processor.getScale();
+    const bool showScale = scale.type != cantor::Scale::Type::chromatic;
     const int lowest = (int) std::floor (viewTop - ((double) getHeight() - rulerHeight) / pxPerSemitone) - 1;
     for (int m = (int) std::ceil (viewTop); m >= lowest; --m)
     {
         const float y = midiToY (m + 0.5);
-        if (isBlackKey (m))
+        if (showScale ? ! scale.contains (m) : isBlackKey (m))
         {
-            g.setColour (Palette::blackKeyRow);
+            g.setColour (showScale ? Palette::outOfScale : Palette::blackKeyRow);
             g.fillRect (keyboardWidth, y, (float) getWidth() - keyboardWidth, (float) pxPerSemitone);
         }
         if (m % 12 == 0)
@@ -225,7 +244,10 @@ void NoteEditor::paintRulerAndKeyboard (juce::Graphics& g)
         g.drawText (juce::String (t, step < 1.0 ? 2 : 0) + "s", (int) x + 3, 2, 60, (int) rulerHeight - 6, juce::Justification::left);
     }
 
-    // Keyboard labels at each C.
+    const auto scale = processor.getScale();
+    const bool showScale = scale.type != cantor::Scale::Type::chromatic;
+
+    // Keyboard, marking the scale's keys, with a label at each C.
     const int lowest = (int) std::floor (viewTop - ((double) getHeight() - rulerHeight) / pxPerSemitone) - 1;
     for (int m = (int) std::ceil (viewTop); m >= lowest; --m)
     {
@@ -234,7 +256,12 @@ void NoteEditor::paintRulerAndKeyboard (juce::Graphics& g)
             continue;
         g.setColour (isBlackKey (m) ? juce::Colour (0xff111215) : juce::Colour (0xffd6d8dc));
         g.fillRect (keyboardWidth - 14.0f, std::max (y, rulerHeight), 14.0f, (float) pxPerSemitone - 1.0f);
-        if (m % 12 == 0)
+        if (showScale && scale.contains (m) && y >= rulerHeight)
+        {
+            g.setColour (Palette::keyInScale);
+            g.fillRect (keyboardWidth - 4.0f, y, 4.0f, (float) pxPerSemitone - 1.0f);
+        }
+        if (m % 12 == 0 && y >= rulerHeight)
         {
             g.setColour (Palette::text);
             g.drawText ("C" + juce::String (m / 12 - 1), 2, (int) y, (int) keyboardWidth - 18, (int) pxPerSemitone,
@@ -250,8 +277,19 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
     grabKeyboardFocus();
     dragAnchor.reset();
     dragging = false;
+    collapseSelectionOnClick = false;
 
-    if (shownTake == nullptr)
+    // Custom scale: click piano keys to choose its notes.
+    auto scale = processor.getScale();
+    if (e.position.x < keyboardWidth && e.position.y >= rulerHeight && scale.type == cantor::Scale::Type::custom)
+    {
+        const int midi = (int) std::lround (viewTop - (e.position.y - rulerHeight) / pxPerSemitone);
+        scale.customMask ^= (uint16_t) (1 << (((midi % 12) + 12) % 12));
+        processor.setScale (scale);
+        return;
+    }
+
+    if (shownTake == nullptr || e.position.x < keyboardWidth)
         return;
 
     if (e.position.y < rulerHeight)
@@ -273,6 +311,10 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
         else if (! s.count (hit->id))
         {
             s = { hit->id };
+        }
+        else
+        {
+            collapseSelectionOnClick = s.size() > 1;
         }
         setSelection (std::move (s));
         dragAnchor = hit->id;
@@ -302,10 +344,10 @@ void NoteEditor::mouseDrag (const juce::MouseEvent& e)
     if (anchor == nullptr)
         return;
 
-    // Default: the grabbed note's pitch snaps to semitones. Alt: free (cents).
+    // Default: the grabbed note's pitch snaps to the scale. Alt: free (cents).
     const double raw = -e.getDistanceFromDragStartY() / pxPerSemitone;
     const double startPitch = anchor->pitch();
-    const double delta = e.mods.isAltDown() ? raw : std::round (startPitch + raw) - startPitch;
+    const double delta = e.mods.isAltDown() ? raw : processor.getScale().nearest (startPitch + raw) - startPitch;
 
     for (auto& n : edited)
         if (selection.count (n.id))
@@ -315,13 +357,15 @@ void NoteEditor::mouseDrag (const juce::MouseEvent& e)
 
 void NoteEditor::mouseUp (const juce::MouseEvent&)
 {
+    if (collapseSelectionOnClick && ! dragging && dragAnchor)
+        setSelection ({ *dragAnchor });
     dragging = false;
     dragAnchor.reset();
 }
 
 void NoteEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (shownTake == nullptr)
+    if (shownTake == nullptr || e.position.x < keyboardWidth || e.position.y < rulerHeight)
         return;
     if (const auto* hit = noteAt (e.position))
     {

@@ -14,13 +14,18 @@ public:
 
     /** Call when the processor's take or notes changed. */
     void refresh();
+    /** Call regularly: repaints only when the playhead moved. */
+    void updatePlayhead();
 
     /** Selected notes, or every note when nothing is selected. */
     std::vector<uint32_t> targetIds() const;
     const std::set<uint32_t>& getSelection() const { return selection; }
     std::function<void()> onSelectionChanged;
+    /** Where a note is drawn, in this component's coordinates. */
+    juce::Rectangle<float> noteBounds (const cantor::Note&) const;
 
     void paint (juce::Graphics&) override;
+    void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -35,7 +40,6 @@ private:
     double xToTime (float x) const { return viewStart + (x - keyboardWidth) / pxPerSecond; }
     float midiToY (double midi) const { return rulerHeight + (float) ((viewTop - midi) * pxPerSemitone); }
     double sampleToSeconds (int64_t s) const;
-    juce::Rectangle<float> noteBounds (const cantor::Note&) const;
     const cantor::Note* noteAt (juce::Point<float>) const;
     void fitView();
     void setSelection (std::set<uint32_t>);
@@ -49,6 +53,8 @@ private:
     const TakeData* shownTake = nullptr;
     std::vector<float> offsets; // edited - original pitch per analysis frame
 
+    bool fitPending = false; // take shown before the component had a size
+    int64_t shownPlayhead = 0;
     double viewStart = 0.0, viewTop = 72.0;
     double pxPerSecond = 120.0, pxPerSemitone = 14.0;
 
@@ -56,4 +62,5 @@ private:
     std::optional<uint32_t> dragAnchor;
     cantor::NoteList dragStartNotes;
     bool dragging = false;
+    bool collapseSelectionOnClick = false; // plain click on one of several selected notes
 };

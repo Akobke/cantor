@@ -22,6 +22,8 @@ private:
     void timerCallback() override;
     void updateButtons();
     void syncExpressionSliders();
+    void syncScaleBoxes();
+    void scaleChosen();
     /** Applies `edit` to every targeted note as one live gesture (used by sliders). */
     void editTargets (const std::function<void (cantor::Note&)>& edit);
 
@@ -31,9 +33,12 @@ private:
     juce::TextButton transferButton { "Transfer" }, loadButton { "Load..." }, playButton { "Play" };
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, mergeButton { "Merge" }, muteButton { "Mute" };
     juce::TextButton correctButton { "Correct Pitch" };
+    juce::ComboBox keyBox, scaleBox;
     juce::Slider correctStrength, driftSlider, modulationSlider;
-    juce::Label driftLabel { {}, "Drift corr." }, modulationLabel { {}, "Modulation" }, statusLabel;
+    juce::Label keyLabel { {}, "Key" }, strengthLabel { {}, "Strength" }, driftLabel { {}, "Drift corr." }, modulationLabel { {}, "Modulation" }, statusLabel;
 
+    bool sliderDragging = false;
+    juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CantorAudioProcessorEditor)

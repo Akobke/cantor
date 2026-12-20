@@ -4,6 +4,7 @@
 //
 //   qa_plugin_integration            run everything
 //   qa_plugin_integration <substr>   run matching tests
+//   qa_plugin_integration --shard <i> <n>   run every n-th test from i (ctest runs all shards)
 
 #include <JuceHeader.h>
 
@@ -356,13 +357,17 @@ void fullWorkflow (double sr, int channels, const juce::String& genKind)
 
 } // namespace
 
-TEST ("integration: transfer/playback/edit/undo/state across rates, layouts, block sizes")
+// Transfer/playback/edit/undo/state across layouts and block sizes; one test per rate so
+// they can run in separate processes.
+static void fullWorkflowAt (double sr)
 {
-    for (double sr : { 44100.0, 48000.0, 96000.0 })
-        for (int ch : { 1, 2 })
-            for (const char* g : { "32", "2048", "var" })
-                fullWorkflow (sr, ch, g);
+    for (int ch : { 1, 2 })
+        for (const char* g : { "32", "2048", "var" })
+            fullWorkflow (sr, ch, g);
 }
+TEST ("integration: full workflow at 44.1 kHz") { fullWorkflowAt (44100.0); }
+TEST ("integration: full workflow at 48 kHz") { fullWorkflowAt (48000.0); }
+TEST ("integration: full workflow at 96 kHz") { fullWorkflowAt (96000.0); }
 
 TEST ("integration: state has version with no take")
 {
@@ -586,11 +591,13 @@ TEST ("edge: sample-rate change after a take is recorded")
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
-    const char* filter = argc > 1 ? argv[1] : nullptr;
-    int run = 0;
+    const bool sharded = argc == 4 && std::strcmp (argv[1], "--shard") == 0;
+    const int shard = sharded ? std::atoi (argv[2]) : 0, shards = sharded ? std::atoi (argv[3]) : 1;
+    const char* filter = argc > 1 && ! sharded ? argv[1] : nullptr;
+    int run = 0, index = 0;
     for (auto& c : cantor_test::registry())
     {
-        if (filter && ! std::strstr (c.name, filter))
+        if (index++ % shards != shard || (filter && ! std::strstr (c.name, filter)))
             continue;
         const int before = cantor_test::failures();
         c.fn();

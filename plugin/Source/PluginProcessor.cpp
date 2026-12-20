@@ -203,6 +203,7 @@ void CantorAudioProcessor::timerCallback()
     {
         take = result->take;
         notes = std::move (result->notes);
+        gestureStart.reset();
         if (result->rateRatio > 0.0)
             history.transform ([ratio = result->rateRatio] (cantor::NoteList& snapshot)
             {
@@ -247,6 +248,7 @@ bool CantorAudioProcessor::applyEdit (const std::function<bool (cantor::NoteList
     auto edited = notes;
     if (! edit (edited) || edited == notes)
         return false;
+    gestureStart.reset();
     history.push (notes);
     notes = std::move (edited);
     notesChanged();
@@ -255,19 +257,23 @@ bool CantorAudioProcessor::applyEdit (const std::function<bool (cantor::NoteList
 
 void CantorAudioProcessor::beginGesture()
 {
-    history.push (notes);
+    gestureStart = notes;
 }
 
 void CantorAudioProcessor::updateDuringGesture (const cantor::NoteList& newNotes)
 {
     if (newNotes == notes)
         return;
+    if (gestureStart)
+        history.push (*gestureStart);
+    gestureStart.reset();
     notes = newNotes;
     notesChanged();
 }
 
 bool CantorAudioProcessor::undo()
 {
+    gestureStart.reset();
     if (! history.undo (notes))
         return false;
     notesChanged();
@@ -276,10 +282,23 @@ bool CantorAudioProcessor::undo()
 
 bool CantorAudioProcessor::redo()
 {
+    gestureStart.reset();
     if (! history.redo (notes))
         return false;
     notesChanged();
     return true;
+}
+
+cantor::Scale CantorAudioProcessor::getScale() const
+{
+    const auto p = packedScale.load();
+    return { (cantor::Scale::Type) (p & 3), (int) ((p >> 4) & 15), (uint16_t) ((p >> 8) & 0xfff) };
+}
+
+void CantorAudioProcessor::setScale (const cantor::Scale& s)
+{
+    packedScale.store ((uint32_t) s.type | (uint32_t) (juce::jlimit (0, 11, s.root) << 4) | (uint32_t) ((s.customMask & 0xfff) << 8));
+    sendChangeMessage();
 }
 
 void CantorAudioProcessor::setTransferArmed (bool armed)
@@ -309,6 +328,13 @@ void CantorAudioProcessor::loadAudioFile (const juce::File& file)
 
 void CantorAudioProcessor::setPreviewPlaying (bool shouldPlay)
 {
+    // Starting outside the take (e.g. after playing to its end) starts from the beginning.
+    if (shouldPlay && take != nullptr)
+    {
+        const auto offset = previewPosition.load() - take->timelineStart;
+        if (offset < 0 || offset >= (int64_t) take->audio.size())
+            setPreviewPosition (take->timelineStart);
+    }
     previewPlaying.store (shouldPlay);
     sendChangeMessage();
 }
@@ -317,6 +343,10 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     juce::ValueTree state ("CantorState");
     state.setProperty ("version", stateVersion, nullptr);
+    const auto scale = getScale();
+    state.setProperty ("scaleType", (int) scale.type, nullptr);
+    state.setProperty ("scaleRoot", scale.root, nullptr);
+    state.setProperty ("scaleCustom", (int) scale.customMask, nullptr);
     if (take != nullptr)
     {
         state.setProperty ("takeFile", take->file.getFullPathName(), nullptr);
@@ -338,6 +368,9 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     const auto state = juce::ValueTree::fromXml (*xml);
     if (! state.hasType ("CantorState") || (int) state["version"] > stateVersion)
         return;
+
+    setScale ({ (cantor::Scale::Type) juce::jlimit (0, 3, (int) state["scaleType"]), (int) state["scaleRoot"],
+                (uint16_t) (int) state.getProperty ("scaleCustom", 0xfff) });
 
     const juce::File file (state["takeFile"].toString());
     if (! file.existsAsFile())

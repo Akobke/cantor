@@ -37,6 +37,29 @@ std::optional<double> measurePitchCentre (const PitchTrack& track, int64_t start
     return *mid;
 }
 
+uint16_t Scale::mask() const
+{
+    if (type == Type::chromatic) return 0xfff;
+    if (type == Type::custom) return customMask & 0xfff;
+    const unsigned relative = type == Type::major ? 0b101010110101u : 0b010110101101u; // bit n = n semitones above the root
+    const unsigned r = (unsigned) (((root % 12) + 12) % 12);
+    return (uint16_t) (((relative << r) | (relative >> (12 - r))) & 0xfff);
+}
+
+int Scale::nearest (double midi) const
+{
+    const int base = (int) std::lround (midi);
+    int best = base;
+    double bestDistance = 1e9;
+    for (int m = base - 12; m <= base + 12; ++m)
+        if (contains (m) && std::abs (m - midi) < bestDistance)
+        {
+            best = m;
+            bestDistance = std::abs (m - midi);
+        }
+    return best;
+}
+
 namespace NoteOps
 {
     uint32_t nextId (const NoteList& notes)
@@ -84,12 +107,12 @@ namespace NoteOps
         if (ids.size() < 2)
             return false;
 
-        std::vector<Note> parts;
-        for (auto& n : notes)
-            if (std::find (ids.begin(), ids.end(), n.id) != ids.end())
-                parts.push_back (n);
-        if (parts.size() < 2)
+        auto chosen = [&] (const Note& n) { return std::find (ids.begin(), ids.end(), n.id) != ids.end(); };
+        if (std::count_if (notes.begin(), notes.end(), chosen) < 2)
             return false;
+        const auto first = std::find_if (notes.begin(), notes.end(), chosen);
+        const auto last = std::find_if (notes.rbegin(), notes.rend(), chosen).base();
+        const std::vector<Note> parts (first, last);
 
         const auto longest = *std::max_element (parts.begin(), parts.end(), [] (const Note& a, const Note& b)
                                                 { return a.end - a.start < b.end - b.start; });
@@ -102,18 +125,14 @@ namespace NoteOps
             merged.originalPitch = *c;
         merged.pitchShift = longest.pitch() - merged.originalPitch;
 
-        notes.erase (std::remove_if (notes.begin(), notes.end(), [&] (const Note& n)
-                                     { return std::find (ids.begin(), ids.end(), n.id) != ids.end(); }),
-                     notes.end());
-        auto pos = std::lower_bound (notes.begin(), notes.end(), merged.start,
-                                     [] (const Note& n, int64_t s) { return n.start < s; });
-        notes.insert (pos, merged);
+        *first = merged;
+        notes.erase (first + 1, last);
         return true;
     }
 
-    double centreCorrectionShift (const Note& note, double strength)
+    double centreCorrectionShift (const Note& note, double strength, const Scale& scale)
     {
-        const double target = std::round (note.pitch());
+        const double target = scale.nearest (note.pitch());
         return note.pitchShift + (target - note.pitch()) * std::clamp (strength, 0.0, 1.0);
     }
 }

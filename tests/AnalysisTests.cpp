@@ -181,3 +181,32 @@ TEST ("note ops: split, merge, centre correction, undo/redo")
     CHECK (std::abs (NoteOps::centreCorrectionShift (n, 1.0) + 0.3) < 1e-9);
     CHECK (std::abs (NoteOps::centreCorrectionShift (n, 0.5) + 0.15) < 1e-9);
 }
+
+// BL-031
+TEST ("scale: nearest pitch in major, minor and custom scales")
+{
+    Scale s { Scale::Type::major, 0 };
+    CHECK (s.nearest (61.2) == 62 && s.nearest (60.8) == 60 && s.nearest (66.4) == 67);
+    s = { Scale::Type::major, 11 }; // B major wraps around the octave
+    for (int m : { 71, 73, 75, 76, 78, 80, 82 }) CHECK_MSG (s.contains (m), "B major lacks %d", m);
+    for (int m : { 72, 74, 77, 79, 81 }) CHECK_MSG (! s.contains (m), "B major has %d", m);
+    s = { Scale::Type::minor, 9 }; // A minor shares C major's notes
+    CHECK (s.mask() == (Scale { Scale::Type::major, 0 }).mask());
+    s = { Scale::Type::custom, 0, 1 << 4 }; // only E
+    CHECK (s.nearest (69.0) == 64 && s.nearest (71.0) == 76 && s.nearest (-1.0) == 4);
+    s.customMask = 0;
+    CHECK (s.nearest (61.2) == 61);
+    Note n; n.originalPitch = 61.2;
+    CHECK (std::abs (NoteOps::centreCorrectionShift (n, 0.5, { Scale::Type::major, 0 }) - 0.4) < 1e-9);
+}
+
+TEST ("note ops: merging non-adjacent notes absorbs what lies between")
+{
+    PitchTrack track;
+    track.frames.resize (400, { 220.0, 1.0f, 0.1f });
+    NoteList notes;
+    for (uint32_t i = 0; i < 4; ++i)
+        notes.push_back ({ i + 1, (int64_t) i * 10000, (int64_t) i * 10000 + 9000, 57.0 });
+    CHECK (NoteOps::merge (notes, track, { 1, 3 }));
+    CHECK (notes.size() == 2 && notes[0].start == 0 && notes[0].end == 29000 && notes[1].id == 4);
+}

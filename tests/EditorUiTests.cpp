@@ -1,0 +1,262 @@
+// Editor interaction tests: mouse and key events are delivered to whatever component of the
+// real editor lies under the pointer. Built into qa_plugin_integration.
+// Set CANTOR_UI_SNAPSHOTS=<folder> to save a PNG of the editor after each step.
+
+#include <JuceHeader.h>
+
+#include "PluginEditor.h"
+
+#include "Signals.h"
+#include "TestHarness.h"
+
+namespace
+{
+using juce::ModifierKeys;
+
+void pumpMs (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+struct Rig
+{
+    CantorAudioProcessor p;
+    std::unique_ptr<juce::AudioProcessorEditor> editor;
+    NoteEditor* roll = nullptr;
+    juce::File file;
+
+    explicit Rig (const char* realVocal = nullptr)
+    {
+        p.prepareToPlay (44100.0, 512);
+        if (realVocal != nullptr)
+        {
+            p.loadAudioFile (juce::File (realVocal));
+        }
+        else
+        {
+            // 220, 262, 196, 247 Hz, 0.5 s each with short rests.
+            const auto x = signals::voice (44100.0, 2.4, [] (double t)
+            {
+                const double f[] = { 220.0, 261.63, 196.0, 246.94 };
+                const int i = (int) (t / 0.6);
+                return t - i * 0.6 < 0.5 ? f[std::min (i, 3)] * std::exp2 (0.2 / 12.0 * std::sin (2 * M_PI * 5.5 * t)) : 0.0;
+            });
+            file = juce::File::createTempFile (".wav");
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> w (format.createWriterFor (new juce::FileOutputStream (file), 44100.0, 1, 24, {}, 0));
+            const float* ch[] = { x.data() };
+            w->writeFromFloatArrays (ch, 1, (int) x.size());
+            w.reset();
+            p.loadAudioFile (file);
+        }
+        for (int waited = 0; waited < 15000 && p.getTake() == nullptr; waited += 20)
+            pumpMs (20);
+        editor.reset (p.createEditor());
+        editor->setVisible (true);
+        for (auto* c : editor->getChildren())
+            if (auto* r = dynamic_cast<NoteEditor*> (c))
+                roll = r;
+        pumpMs (60);
+    }
+
+    ~Rig()
+    {
+        editor.reset();
+        if (file != juce::File())
+        {
+            if (p.getTake() != nullptr) p.getTake()->file.deleteFile();
+            file.deleteFile();
+        }
+    }
+
+    juce::MouseEvent event (juce::Component* c, juce::Point<float> at, juce::Point<float> downAt, ModifierKeys mods, int clicks, bool dragged)
+    {
+        const auto local = c->getLocalPoint (editor.get(), at), localDown = c->getLocalPoint (editor.get(), downAt);
+        const auto now = juce::Time::getCurrentTime();
+        return { juce::Desktop::getInstance().getMainMouseSource(), local, mods.withFlags (ModifierKeys::leftButtonModifier), 1.0f,
+                 0.0f, 0.0f, 0.0f, 0.0f, c, c, now, localDown, now, clicks, dragged };
+    }
+
+    void drag (juce::Point<float> from, juce::Point<float> to, ModifierKeys mods = {})
+    {
+        auto* c = editor->getComponentAt (from);
+        c->mouseDown (event (c, from, from, mods, 1, false));
+        if (from != to)
+            for (int i = 1; i <= 8; ++i)
+                c->mouseDrag (event (c, from + (to - from) * ((float) i / 8.0f), from, mods, 1, true));
+        c->mouseUp (event (c, to, from, mods, 1, from != to));
+        pumpMs (60);
+    }
+    void click (juce::Point<float> at, ModifierKeys mods = {}) { drag (at, at, mods); }
+    void doubleClick (juce::Point<float> at)
+    {
+        click (at);
+        auto* c = editor->getComponentAt (at);
+        c->mouseDoubleClick (event (c, at, at, {}, 2, false));
+        pumpMs (60);
+    }
+    void wheel (juce::Point<float> at, float dx, float dy, ModifierKeys mods = {})
+    {
+        juce::MouseWheelDetails w { dx, dy, false, true, false };
+        auto* c = editor->getComponentAt (at);
+        c->mouseWheelMove (event (c, at, at, mods, 0, false), w);
+    }
+    void press (juce::KeyPress k) { roll->keyPressed (k); pumpMs (60); }
+
+    template <typename T> T* button (const juce::String& text)
+    {
+        for (auto* c : editor->getChildren())
+            if (auto* b = dynamic_cast<T*> (c))
+                if (b->getButtonText() == text)
+                    return b;
+        CHECK_MSG (false, "no button '%s'", text.toRawUTF8());
+        return nullptr;
+    }
+    void pressButton (const juce::String& text)
+    {
+        auto* b = button<juce::TextButton> (text);
+        CHECK_MSG (b->isEnabled(), "button '%s' is disabled", text.toRawUTF8());
+        CHECK_MSG (editor->getComponentAt (b->getBounds().getCentre()) == b, "button '%s' is covered", text.toRawUTF8());
+        if (b->onClick) b->onClick();
+        pumpMs (60);
+    }
+    bool enabled (const juce::String& text) { return button<juce::TextButton> (text)->isEnabled(); }
+
+    const cantor::Note& note (size_t i) { return p.getNotes()[i]; }
+    juce::Point<float> at (size_t i, float proportion = 0.5f)
+    {
+        const auto r = roll->noteBounds (note (i));
+        return editor->getLocalPoint (roll, juce::Point<float> (r.getX() + r.getWidth() * proportion, r.getCentreY()));
+    }
+
+    void snapshot (const juce::String& name)
+    {
+        const auto dir = juce::SystemStats::getEnvironmentVariable ("CANTOR_UI_SNAPSHOTS", {});
+        if (dir.isEmpty())
+            return;
+        const auto out = juce::File (dir).getChildFile (name + ".png");
+        out.deleteFile();
+        juce::FileOutputStream s (out);
+        juce::PNGImageFormat().writeImageToStream (editor->createComponentSnapshot (editor->getLocalBounds()), s);
+    }
+};
+
+constexpr float semitonePx = 14.0f; // default zoom
+} // namespace
+
+TEST ("ui: drag notes with snap, fine drag, scale snap, undo and redo")
+{
+    Rig r;
+    CHECK_MSG (r.p.getNotes().size() == 4, "%zu notes", r.p.getNotes().size());
+    if (r.p.getNotes().size() != 4) return;
+    const double before = r.note (0).pitch();
+    for (size_t i = 0; i < 4; ++i) // a newly opened editor shows the notes around mid-height
+        CHECK_MSG (std::abs (r.at (i).y - 370.0f) < 150.0f, "note %zu at y %.0f", i, r.at (i).y);
+
+    r.drag (r.at (0), r.at (0) - juce::Point<float> (0, 2 * semitonePx));
+    CHECK_MSG (r.note (0).pitch() == 59.0, "dragged to %.3f", r.note (0).pitch());
+    CHECK (r.roll->getSelection().size() == 1 && r.enabled ("Undo") && ! r.enabled ("Redo"));
+    r.snapshot ("drag");
+
+    r.pressButton ("Undo");
+    CHECK (r.note (0).pitch() == before && ! r.enabled ("Undo"));
+    r.press (juce::KeyPress ('z', ModifierKeys::commandModifier | ModifierKeys::shiftModifier, 0));
+    CHECK (r.note (0).pitch() == 59.0);
+    r.press (juce::KeyPress ('z', ModifierKeys::commandModifier, 0));
+    CHECK (r.note (0).pitch() == before);
+
+    r.drag (r.at (1), r.at (1) - juce::Point<float> (0, 0.5f * semitonePx), ModifierKeys::altModifier);
+    CHECK_MSG (std::abs (r.note (1).pitchShift - 0.5) < 1e-6, "fine drag shifted %.3f", r.note (1).pitchShift);
+    r.pressButton ("Undo");
+
+    // A drag that returns no change must not leave an empty undo step.
+    r.click (r.at (2));
+    CHECK (! r.enabled ("Undo"));
+
+    r.p.setScale ({ cantor::Scale::Type::major, 0 });
+    r.drag (r.at (0), r.at (0) - juce::Point<float> (0, 1.2f * semitonePx)); // 57 + 1.2 -> B (59), not A#
+    CHECK_MSG (r.note (0).pitch() == 59.0, "scale drag to %.3f", r.note (0).pitch());
+    r.snapshot ("scale");
+}
+
+TEST ("ui: selection, multi-drag, split, merge, mute")
+{
+    Rig r;
+    if (r.p.getNotes().size() != 4) { CHECK (false); return; }
+
+    r.click (r.at (0));
+    r.click (r.at (1), ModifierKeys::shiftModifier);
+    CHECK (r.roll->getSelection().size() == 2);
+    const double p0 = r.note (0).pitch(), p1 = r.note (1).pitch();
+    r.drag (r.at (0), r.at (0) + juce::Point<float> (0, 3 * semitonePx));
+    CHECK (std::abs ((r.note (0).pitch() - p0) - (r.note (1).pitch() - p1)) < 1e-9 && r.note (0).pitch() == 54.0);
+    CHECK (r.roll->getSelection().size() == 2);
+    r.click (r.at (1)); // a plain click narrows the selection
+    CHECK (r.roll->getSelection().size() == 1);
+
+    r.doubleClick (r.at (2, 0.4f));
+    CHECK_MSG (r.p.getNotes().size() == 5 && r.note (2).end == r.note (3).start, "split gave %zu notes", r.p.getNotes().size());
+    r.snapshot ("split");
+    r.click (r.at (2));
+    r.click (r.at (3), ModifierKeys::shiftModifier);
+    r.pressButton ("Merge");
+    CHECK (r.p.getNotes().size() == 4);
+
+    r.click (r.at (3));
+    r.press (juce::KeyPress (juce::KeyPress::backspaceKey));
+    CHECK (r.note (3).muted);
+    r.snapshot ("mute");
+    r.pressButton ("Mute");
+    CHECK (! r.note (3).muted);
+
+    r.press (juce::KeyPress ('a', ModifierKeys::commandModifier, 0));
+    CHECK (r.roll->getSelection().size() == 4);
+    r.click ({ 600.0f, 120.0f }); // empty space
+    CHECK (r.roll->getSelection().empty());
+}
+
+TEST ("ui: correct pitch, custom scale keys, zoom, scroll, playhead")
+{
+    Rig r;
+    if (r.p.getNotes().size() != 4) { CHECK (false); return; }
+
+    r.p.setScale ({ cantor::Scale::Type::custom, 0, 0xfff });
+    pumpMs (60);
+    // Switch off G (note 2 is G3, 55) by clicking its piano key: it must then go to F# or G#.
+    const auto key = juce::Point<float> (40.0f, r.at (2).y - (float) ((55.0 - r.note (2).pitch()) * semitonePx));
+    r.click (key);
+    CHECK_MSG (r.p.getScale().customMask == (0xfff & ~(1 << 7)), "mask %03x", r.p.getScale().customMask);
+    r.pressButton ("Correct Pitch");
+    for (size_t i = 0; i < 4; ++i)
+        CHECK_MSG (r.p.getScale().contains ((int) std::lround (r.note (i).pitch())) && std::abs (r.note (i).pitch() - std::round (r.note (i).pitch())) < 1e-9,
+                   "note %zu corrected to %.3f", i, r.note (i).pitch());
+    r.snapshot ("custom");
+
+    // Zoom keeps the time under the pointer in place.
+    const auto target = r.at (2, 0.0f);
+    r.wheel (target, 0.0f, 0.5f, ModifierKeys::commandModifier);
+    CHECK_MSG (std::abs (r.at (2, 0.0f).x - target.x) < 1.0f, "zoom moved anchor by %.1f px", r.at (2, 0.0f).x - target.x);
+    const auto y = r.at (2).y;
+    r.wheel (target, 0.0f, 0.25f);
+    CHECK (r.at (2).y > y);
+
+    // Ruler click moves the playhead while stopped; Play after the end starts over.
+    r.click ({ 300.0f, 80.0f });
+    const auto position = r.p.getPlayheadPosition();
+    CHECK (position > 0);
+    r.p.setPreviewPosition ((int64_t) r.p.getTake()->audio.size() + 10);
+    r.pressButton ("Play");
+    juce::AudioBuffer<float> b (2, 512);
+    juce::MidiBuffer m;
+    r.p.processBlock (b, m);
+    CHECK (r.p.getPlayheadPosition() == 0 && r.p.isPreviewPlaying());
+}
+
+// Visual check on a recording: CANTOR_UI_VOCAL=<file> with CANTOR_UI_SNAPSHOTS.
+TEST ("ui: snapshot of a real vocal (only with CANTOR_UI_VOCAL)")
+{
+    const auto vocal = juce::SystemStats::getEnvironmentVariable ("CANTOR_UI_VOCAL", {});
+    if (vocal.isEmpty())
+        return;
+    Rig r (vocal.toRawUTF8());
+    CHECK (r.p.getTake() != nullptr);
+    r.snapshot ("vocal");
+    if (r.p.getTake() != nullptr) r.p.getTake()->file.deleteFile();
+}

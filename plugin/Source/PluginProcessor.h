@@ -44,13 +44,17 @@ public:
 
     /** Applies an undoable edit. Returns false (and records nothing) if `edit` returns false. */
     bool applyEdit (const std::function<bool (cantor::NoteList&)>& edit);
-    /** For continuous gestures: snapshot once at gesture start, then update freely. */
+    /** For continuous gestures: one undo step from here, recorded at the first actual change. */
     void beginGesture();
     void updateDuringGesture (const cantor::NoteList& newNotes);
     bool undo();
     bool redo();
     bool canUndo() const { return history.canUndo(); }
     bool canRedo() const { return history.canRedo(); }
+
+    /** Key and scale used by pitch correction and snapping. Saved with the project. */
+    cantor::Scale getScale() const;
+    void setScale (const cantor::Scale&);
 
     void setTransferArmed (bool armed);
     bool isTransferArmed() const { return transferArmed.load(); }
@@ -60,7 +64,7 @@ public:
     void setPreviewPlaying (bool shouldPlay);
     bool isPreviewPlaying() const { return previewPlaying.load(); }
     /** Timeline sample to start preview from (and shown as the playhead when stopped). */
-    void setPreviewPosition (int64_t timelineSample) { previewPosition.store (timelineSample); }
+    void setPreviewPosition (int64_t timelineSample) { previewPosition.store (timelineSample); playhead.store (timelineSample); }
     int64_t getPlayheadPosition() const { return playhead.load(); }
 
     juce::String getStatus() const;
@@ -79,6 +83,9 @@ private:
     cantor::NoteList notes;
     cantor::EditHistory history;
     juce::String lastStatus;
+    std::optional<cantor::NoteList> gestureStart;
+
+    std::atomic<uint32_t> packedScale { 0xfff << 8 }; // type | root << 4 | custom mask << 8; hosts may restore state off the message thread
 
     // Audio <-> message thread flags.
     std::atomic<bool> transferArmed { false }, capturing { false }, captureEnded { false }, captureOverflow { false };

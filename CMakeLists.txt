@@ -103,6 +103,7 @@ juce_add_console_app(qa_plugin_integration PRODUCT_NAME "qa_plugin_integration")
 juce_generate_juce_header(qa_plugin_integration)
 target_sources(qa_plugin_integration PRIVATE
     tests/qa_plugin_integration.cpp
+    tests/EditorUiTests.cpp
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginEditor.cpp
     plugin/Source/TakeEngine.cpp
@@ -118,8 +119,11 @@ target_link_libraries(qa_plugin_integration PRIVATE
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
-add_test(NAME qa_plugin_integration COMMAND qa_plugin_integration)
-set_tests_properties(qa_plugin_integration PROPERTIES TIMEOUT 900)
+# Mostly waits on the worker thread, so the tests are split over processes: run ctest -j6.
+foreach(shard RANGE 3)
+    add_test(NAME qa_plugin_integration_${shard} COMMAND qa_plugin_integration --shard ${shard} 4)
+    set_tests_properties(qa_plugin_integration_${shard} PROPERTIES TIMEOUT 900)
+endforeach()
 
 juce_add_console_app(qa_audio_quality PRODUCT_NAME "qa_audio_quality")
 target_sources(qa_audio_quality PRIVATE tests/qa_audio_quality.cpp)
