@@ -207,3 +207,39 @@ TEST ("resynth: muted note is silent, modulation scaling flattens vibrato")
     const double before = spread (a.track), after = spread (reanalyse (z));
     CHECK_MSG (after < 0.3 * before, "pitch std-dev %.3f -> %.3f st", before, after);
 }
+
+// BL-071: re-rendering only what changed must give the same audio as a full render.
+TEST ("render: incremental update equals full render")
+{
+    const double sr = 44100.0;
+    auto x = signals::voice (sr, 4.0, [] (double t)
+    { const int i = (int) (t / 0.8); return t - i * 0.8 < 0.6 ? 160.0 * std::exp2 ((i * 3 % 7) / 12.0) : 0.0; });
+    const auto hiss = signals::noise (sr, 4.0, 0.01f);
+    for (size_t i = 0; i < x.size(); ++i) x[i] += hiss[i];
+    const auto n = (int64_t) x.size();
+    const auto a = analyse (x.data(), n, sr);
+    CHECK_MSG (a.notes.size() == 5, "%zu notes", a.notes.size());
+    if (a.notes.size() != 5) return;
+
+    auto notes = a.notes;
+    auto audio = render (x.data(), n, a.track, a.marks, notes);
+    auto step = [&] (const char* what, const std::function<void (NoteList&)>& edit, int64_t maxRange)
+    {
+        const auto before = notes;
+        edit (notes);
+        const auto range = renderChanges (x.data(), n, a.track, a.marks, before, notes, audio);
+        const auto full = render (x.data(), n, a.track, a.marks, notes);
+        CHECK_MSG (signals::snrDb (full, audio) > 100.0, "%s: %.1f dB", what, signals::snrDb (full, audio));
+        CHECK_MSG (range.end - range.start <= maxRange, "%s rewrote %.2f s", what, (double) (range.end - range.start) / sr);
+    };
+    const auto phrase = (int64_t) (1.2 * sr);
+    step ("shift", [] (NoteList& l) { l[2].pitchShift = 3.0; }, phrase);
+    step ("mute", [] (NoteList& l) { l[4].muted = true; }, phrase);
+    step ("flatten", [] (NoteList& l) { l[0].modulationScale = 0.0; l[0].driftCorrection = 1.0; }, phrase);
+    step ("unmute", [] (NoteList& l) { l[4].muted = false; }, phrase);
+    step ("all down", [] (NoteList& l) { for (auto& m : l) m.pitchShift -= 7.0; }, n);
+    step ("split", [&] (NoteList& l) { NoteOps::split (l, a.track, l[1].id, (l[1].start + l[1].end) / 2); }, n);
+    step ("back", [&] (NoteList& l) { l = a.notes; }, n);
+    step ("nothing", [] (NoteList&) {}, 0);
+    CHECK_MSG (signals::snrDb (x, audio) > 100.0, "undoing everything gives %.1f dB", signals::snrDb (x, audio));
+}

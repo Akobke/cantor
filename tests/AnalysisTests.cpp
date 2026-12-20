@@ -3,6 +3,7 @@
 
 #include "cantor/NoteSegmenter.h"
 #include "cantor/PitchDetector.h"
+#include "cantor/Resynth.h"
 
 using namespace cantor;
 
@@ -209,4 +210,72 @@ TEST ("note ops: merging non-adjacent notes absorbs what lies between")
         notes.push_back ({ i + 1, (int64_t) i * 10000, (int64_t) i * 10000 + 9000, 57.0 });
     CHECK (NoteOps::merge (notes, track, { 1, 3 }));
     CHECK (notes.size() == 2 && notes[0].start == 0 && notes[0].end == 29000 && notes[1].id == 4);
+}
+
+// BL-012: pitched breath (resonant noise) must not become notes; a low quiet voice must.
+TEST ("analysis: breath gives no notes, a low soft voice does")
+{
+    const double sr = 44100.0;
+    for (double resonance : { 300.0, 590.0, 1000.0 })
+    {
+        auto x = signals::noise (sr, 2.0, 0.2f, (unsigned) resonance);
+        double y1 = 0.0, y2 = 0.0; // two-pole resonator, 120 Hz wide
+        const double r = std::exp (-M_PI * 120.0 / sr), c = 2.0 * r * std::cos (2 * M_PI * resonance / sr);
+        for (auto& v : x) { const double y = v * 0.05 + c * y1 - r * r * y2; y2 = y1; y1 = y; v = (float) y; }
+        const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+        CHECK_MSG (a.notes.empty(), "%zu breath notes at %.0f Hz", a.notes.size(), resonance);
+    }
+
+    auto x = signals::voice (sr, 1.0, [] (double) { return 82.4; });
+    const auto hiss = signals::noise (sr, 1.0, 0.004f);
+    for (size_t i = 0; i < x.size(); ++i) x[i] = 0.05f * x[i] + 0.2f * hiss[i];
+    const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+    CHECK_MSG (a.notes.size() == 1 && std::abs (a.notes[0].originalPitch - hzToMidi (82.4)) < 0.1, "%zu notes", a.notes.size());
+}
+
+// BL-013
+TEST ("segmenter: repeated notes split at level dips, tremolo does not")
+{
+    const double sr = 44100.0;
+    auto x = signals::voice (sr, 1.2, [] (double) { return 220.0; });
+    auto y = x;
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = (double) i / sr;
+        double gain = 1.0;
+        for (double dip : { 0.4, 0.8 })
+            if (std::abs (t - dip) < 0.04) gain = std::min (gain, 0.2 + 0.8 * std::abs (t - dip) / 0.04);
+        x[i] *= (float) gain;
+        y[i] *= (float) (0.75 + 0.25 * std::sin (2 * M_PI * 5.5 * t)); // 6 dB tremolo
+    }
+    const auto notes = analyse (x.data(), (int64_t) x.size(), sr).notes;
+    CHECK_MSG (notes.size() == 3, "%zu notes", notes.size());
+    if (notes.size() == 3)
+        CHECK_MSG (std::abs ((double) notes[1].start / sr - 0.4) < 0.015 && std::abs ((double) notes[2].start / sr - 0.8) < 0.015,
+                   "splits at %.3f, %.3f", (double) notes[1].start / sr, (double) notes[2].start / sr);
+    CHECK (analyse (y.data(), (int64_t) y.size(), sr).notes.size() == 1);
+}
+
+// BL-014
+TEST ("expression: vibrato rate and depth, drift")
+{
+    const double sr = 44100.0;
+    auto measure = [&] (double rate, double cents, double drift)
+    {
+        const auto x = signals::voice (sr, 1.5, [=] (double t)
+        { return 220.0 * std::exp2 ((cents / 100.0 * std::sin (2 * M_PI * rate * t) + drift / 100.0 * (t / 1.5 - 0.5)) / 12.0); });
+        const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+        CHECK_MSG (a.notes.size() == 1, "%zu notes", a.notes.size());
+        return a.notes.empty() ? NoteExpression {} : measureExpression (a.track, a.notes[0]);
+    };
+    for (double rate : { 4.5, 5.5, 7.0 })
+        for (double cents : { 20.0, 50.0 })
+        {
+            const auto e = measure (rate, cents, 0.0);
+            CHECK_MSG (std::abs (e.vibratoRate - rate) < 0.3, "rate %.2f want %.1f", e.vibratoRate, rate);
+            CHECK_MSG (std::abs (e.vibratoDepth - cents) < 0.25 * cents, "depth %.1f want %.0f", e.vibratoDepth, cents);
+        }
+    const auto steady = measure (5.5, 0.0, 40.0);
+    CHECK_MSG (steady.vibratoRate == 0.0, "false vibrato %.1f Hz %.1f ct", steady.vibratoRate, steady.vibratoDepth);
+    CHECK_MSG (std::abs (steady.driftCents - 34.0) < 10.0, "drift %.1f", steady.driftCents);
 }

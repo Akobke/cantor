@@ -23,6 +23,7 @@ private:
     void updateButtons();
     void syncExpressionSliders();
     void syncScaleBoxes();
+    void describeSelection();
     void scaleChosen();
     /** Applies `edit` to every targeted note as one live gesture (used by sliders). */
     void editTargets (const std::function<void (cantor::Note&)>& edit);
@@ -38,6 +39,7 @@ private:
     juce::Label keyLabel { {}, "Key" }, strengthLabel { {}, "Strength" }, driftLabel { {}, "Drift corr." }, modulationLabel { {}, "Modulation" }, statusLabel;
 
     bool sliderDragging = false;
+    juce::String selectionText; // shown instead of the status while one note is selected
     juce::TooltipWindow tooltips { this };
     std::unique_ptr<juce::FileChooser> chooser;
 

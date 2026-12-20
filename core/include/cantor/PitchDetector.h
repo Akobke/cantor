@@ -6,7 +6,7 @@ namespace cantor
 {
 
 /** Monophonic f0 estimation (YIN, de Cheveigné & Kawahara 2002) with an FFT-based
-    difference function, parabolic interpolation and light post-processing. */
+    difference function; the pitch path is chosen across frames by a Viterbi search. */
 class PitchDetector
 {
 public:
@@ -15,8 +15,7 @@ public:
         double minHz = 60.0;
         double maxHz = 1100.0;
         double hopSeconds = 0.005;
-        double yinThreshold = 0.15;     // first dip below this is taken as the period
-        double voicingThreshold = 0.3;  // aperiodicity above this => unvoiced
+        double voicingThreshold = 0.3;  // sustained aperiodicity above about this => unvoiced
         double silenceRms = 0.001;      // ~ -60 dBFS
         double minVoicedSeconds = 0.02; // shorter voiced runs are dropped
     };

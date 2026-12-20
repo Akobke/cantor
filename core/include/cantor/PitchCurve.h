@@ -18,4 +18,14 @@ struct PitchCurveParams
 std::vector<float> computePitchOffsets (const PitchTrack& track, const NoteList& notes,
                                         const PitchCurveParams& params = {});
 
+/** What the singer does around a note's centre. */
+struct NoteExpression
+{
+    double vibratoRate = 0.0;   // Hz, 0 = no vibrato found
+    double vibratoDepth = 0.0;  // cents, centre to peak
+    double driftCents = 0.0;    // range of the slow pitch movement
+};
+
+NoteExpression measureExpression (const PitchTrack& track, const Note& note, const PitchCurveParams& params = {});
+
 } // namespace cantor

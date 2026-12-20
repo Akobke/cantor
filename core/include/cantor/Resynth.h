@@ -27,4 +27,12 @@ std::vector<float> render (const float* samples, int64_t numSamples, const Pitch
                            const PitchMarks& marks, const NoteList& notes,
                            const PitchCurveParams& curveParams = {});
 
+struct SampleRange { int64_t start, end; };
+
+/** Updates `audio`, which must hold render() of `before`, to render() of `after`, recomputing
+    only the phrases that changed. Returns the range that was rewritten. */
+SampleRange renderChanges (const float* samples, int64_t numSamples, const PitchTrack& track, const PitchMarks& marks,
+                           const NoteList& before, const NoteList& after, std::vector<float>& audio,
+                           const PitchCurveParams& curveParams = {});
+
 } // namespace cantor

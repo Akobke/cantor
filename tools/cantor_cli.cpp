@@ -66,7 +66,10 @@ namespace
     /** Median over notes of |re-detected centre - target| in cents (notes >= 100 ms). */
     double pitchErrorCents (const std::vector<float>& rendered, double sr, const cantor::NoteList& notes)
     {
-        const auto track = cantor::PitchDetector().analyse (rendered.data(), (int64_t) rendered.size(), sr);
+        cantor::PitchDetector::Params wide; // shifted audio can leave the normal vocal range
+        wide.minHz = 40.0;
+        wide.maxHz = 2300.0;
+        const auto track = cantor::PitchDetector (wide).analyse (rendered.data(), (int64_t) rendered.size(), sr);
         std::vector<double> errs;
         for (const auto& n : notes)
         {
@@ -155,7 +158,11 @@ namespace
                 files.add (f);
         }
 
-        std::printf ("%-60s %6s %6s %8s %9s %9s %8s\n", "file", "secs", "notes", "id-SNR", "+3st err", "-5st err", "x-rt");
+        // jumps: octave-like leaps between neighbouring frames, which voices do not make.
+        // grain: SNR of a 0.0002-cent shift, which exercises the resynthesis without audibly changing pitch.
+        // holes: 10 ms windows that are > 30 dB below the source at +12 / -12 st.
+        std::printf ("%-50s %5s %5s %5s %6s %6s | %6s %6s %6s %6s | %5s %5s %6s\n", "file", "secs", "notes", "jumps", "id-dB", "grain",
+                     "+12 c", "+5 c", "-5 c", "-12 c", "hole+", "hole-", "x-rt");
         for (const auto& f : files)
         {
             auto a = readMono (f);
@@ -163,19 +170,35 @@ namespace
             const auto n = (int64_t) a.mono.size();
             const auto t = std::chrono::steady_clock::now();
             const auto an = cantor::analyse (a.mono.data(), n, a.sampleRate);
-            const auto identity = cantor::render (a.mono.data(), n, an.track, an.marks, an.notes);
+            int jumps = 0;
+            for (size_t i = 1; i < an.track.frames.size(); ++i)
+                jumps += an.track.isVoiced (i - 1) && an.track.isVoiced (i) && std::abs (an.track.midi (i) - an.track.midi (i - 1)) > 5.0;
 
+            double errors[4];
+            int holes[4] {}, k = 0;
             auto shifted = [&] (double st)
             {
                 auto notes = an.notes;
                 for (auto& note : notes) note.pitchShift = st;
-                return pitchErrorCents (cantor::render (a.mono.data(), n, an.track, an.marks, notes), a.sampleRate, notes);
+                return std::make_pair (cantor::render (a.mono.data(), n, an.track, an.marks, notes), notes);
             };
-            const double up = shifted (3.0), down = shifted (-5.0);
+            for (double st : { 12.0, 5.0, -5.0, -12.0 })
+            {
+                const auto [y, notes] = shifted (st);
+                errors[k] = pitchErrorCents (y, a.sampleRate, notes);
+                const int64_t w = (int64_t) (0.01 * a.sampleRate);
+                for (int64_t s = 0; s + w <= n; s += w)
+                {
+                    double in = 0.0, out = 0.0;
+                    for (int64_t i = s; i < s + w; ++i) { in += a.mono[(size_t) i] * a.mono[(size_t) i]; out += y[(size_t) i] * y[(size_t) i]; }
+                    holes[k] += in / (double) w > 1e-5 && out < in * 1e-3;
+                }
+                ++k;
+            }
             const double total = seconds (t);
-
-            std::printf ("%-60.60s %6.1f %6zu %8.1f %9.1f %9.1f %8.1f\n", f.getFileName().toRawUTF8(), (double) n / a.sampleRate,
-                         an.notes.size(), snrDb (a.mono, identity), up, down, ((double) n / a.sampleRate) / total);
+            std::printf ("%-50.50s %5.1f %5zu %5d %6.1f %6.1f | %6.1f %6.1f %6.1f %6.1f | %5d %5d %6.1f\n", f.getFileName().toRawUTF8(), (double) n / a.sampleRate,
+                         an.notes.size(), jumps, snrDb (a.mono, cantor::render (a.mono.data(), n, an.track, an.marks, an.notes)),
+                         snrDb (a.mono, shifted (2e-6).first), errors[0], errors[1], errors[2], errors[3], holes[0], holes[3], ((double) n / a.sampleRate) / total);
         }
         return 0;
     }

@@ -358,12 +358,20 @@ void TakeEngine::renderNow (const cantor::NoteList& notes)
 
     busy.store (true);
     setStatus ("Rendering...");
-    lastNotes = notes;
-
     auto rendered = std::make_unique<RenderedTake>();
     rendered->timelineStart = take->timelineStart;
-    rendered->audio = cantor::render (take->audio.data(), (int64_t) take->audio.size(), take->analysis.track,
-                                      take->analysis.marks, notes);
+    const auto& a = take->analysis;
+    if (current != nullptr && renderedTake == take)
+    {
+        rendered->audio = current->audio;
+        cantor::renderChanges (take->audio.data(), (int64_t) take->audio.size(), a.track, a.marks, lastNotes, notes, rendered->audio);
+    }
+    else
+    {
+        rendered->audio = cantor::render (take->audio.data(), (int64_t) take->audio.size(), a.track, a.marks, notes);
+    }
+    lastNotes = notes;
+    renderedTake = take;
     publish (std::move (rendered));
 
     setStatus (juce::String (notes.size()) + " notes");

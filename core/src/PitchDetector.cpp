@@ -9,11 +9,61 @@ namespace cantor
 
 namespace
 {
-    constexpr double octaveRatio = 0.5;              // a period multiple must halve the aperiodicity to win ...
-    constexpr double octaveMinAperiodicity = 0.04;   // ... and is only considered when the first dip is not clean
+    // Path search costs, in units of aperiodicity per frame (hop ~5 ms).
+    constexpr double candidateLimit = 0.6;    // dips shallower than this are never a pitch
+    constexpr size_t maxCandidates = 12;
+    constexpr double longPeriodCost = 0.04;   // per octave: multiples of the true period dip almost as deep
+    constexpr double jumpCost = 0.6;          // per octave between neighbouring frames
+    constexpr double voicingChangeCost = 0.08;
 
-    /** Replace isolated octave jumps (x2 / x0.5 vs both neighbours) and apply a 3-point
-        median within each voiced run to remove single-frame glitches. */
+    struct Candidate { double midi, cost, aperiodicity; };
+
+    /** Cheapest path through each frame's pitch candidates or "unvoiced", so one misleading
+        frame cannot cause an octave jump (Viterbi, as in pYIN and Praat). */
+    void choosePath (PitchTrack& track, const std::vector<std::vector<Candidate>>& candidates, double unvoicedCost)
+    {
+        const size_t n = candidates.size();
+        std::vector<std::vector<int>> from (n);
+        std::vector<double> cost, next; // index 0 = unvoiced, i + 1 = candidate i
+
+        for (size_t t = 0; t < n; ++t)
+        {
+            const auto& now = candidates[t];
+            next.assign (now.size() + 1, 0.0);
+            from[t].assign (now.size() + 1, 0);
+            for (size_t j = 0; j <= now.size(); ++j)
+            {
+                const double local = j == 0 ? (now.empty() ? 0.0 : unvoicedCost) : now[j - 1].cost;
+                double best = t == 0 ? 0.0 : 1e30;
+                for (size_t i = 0; i < cost.size(); ++i)
+                {
+                    double c = cost[i];
+                    if ((i == 0) != (j == 0))
+                        c += voicingChangeCost;
+                    else if (j > 0)
+                        c += jumpCost * std::abs (now[j - 1].midi - candidates[t - 1][i - 1].midi) / 12.0;
+                    if (c < best) { best = c; from[t][j] = (int) i; }
+                }
+                next[j] = best + local;
+            }
+            cost.swap (next);
+        }
+
+        int j = n > 0 ? (int) (std::min_element (cost.begin(), cost.end()) - cost.begin()) : 0;
+        for (size_t t = n; t-- > 0;)
+        {
+            auto& f = track.frames[t];
+            if (j > 0)
+            {
+                const auto& c = candidates[t][(size_t) j - 1];
+                f.f0 = midiToHz (c.midi);
+                f.confidence = (float) std::clamp (1.0 - c.aperiodicity, 0.0, 1.0);
+            }
+            j = from[t][(size_t) j];
+        }
+    }
+
+    /** Drops very short voiced runs and applies a 3-point median within each remaining one. */
     void cleanUpTrack (PitchTrack& track, int minVoicedFrames)
     {
         auto& f = track.frames;
@@ -36,17 +86,6 @@ namespace
         for (size_t i = 0; i < n; ++i)
             if (f[i].f0 > 0.0)
                 midi[i] = hzToMidi (f[i].f0);
-
-        for (size_t i = 1; i + 1 < n; ++i)
-        {
-            if (f[i - 1].f0 <= 0.0 || f[i].f0 <= 0.0 || f[i + 1].f0 <= 0.0)
-                continue;
-
-            const double neighbours = 0.5 * (midi[i - 1] + midi[i + 1]);
-            const double dev = midi[i] - neighbours;
-            if (std::abs (std::abs (dev) - 12.0) < 1.5)
-                midi[i] -= 12.0 * (dev > 0 ? 1.0 : -1.0);
-        }
 
         std::vector<double> out = midi;
         for (size_t i = 1; i + 1 < n; ++i)
@@ -78,6 +117,7 @@ PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, dou
 
     const size_t numFrames = numSamples > 0 ? (size_t) (numSamples / track.hop + 1) : 0;
     track.frames.resize (numFrames);
+    std::vector<std::vector<Candidate>> candidates (numFrames);
 
     std::vector<float> frame ((size_t) frameLen);
     std::vector<double> prefix ((size_t) frameLen + 1);
@@ -134,63 +174,31 @@ PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, dou
             cmnd[(size_t) tau] = running > 0.0 ? d[(size_t) tau] * tau / running : 1.0;
         }
 
-        int best = -1;
+        // Every dip of the normalised difference is a possible period.
+        auto& found = candidates[fi];
+        int shortest = tauMin;
         for (int tau = tauMin; tau < tauMax; ++tau)
         {
-            if (cmnd[(size_t) tau] < params.yinThreshold)
-            {
-                while (tau + 1 < tauMax && cmnd[(size_t) tau + 1] < cmnd[(size_t) tau])
-                    ++tau;
-                best = tau;
-                break;
-            }
-        }
-
-        if (best < 0)
-        {
-            best = tauMin;
-            for (int tau = tauMin; tau < tauMax; ++tau)
-                if (cmnd[(size_t) tau] < cmnd[(size_t) best])
-                    best = tau;
-        }
-
-        // A strong formant on the 2nd/3rd harmonic can make a fraction of the true period
-        // dip below the threshold. Prefer a multiple of the period that is clearly more periodic.
-        for (int mult = 2; mult <= 3; ++mult)
-        {
-            const int centre = best * mult;
-            if (centre + 2 > tauMax)
-                break;
-            const int span = std::max (1, centre / 20);
-            int cand = centre;
-            for (int tau = std::max (tauMin, centre - span); tau <= std::min (tauMax - 1, centre + span); ++tau)
-                if (cmnd[(size_t) tau] < cmnd[(size_t) cand])
-                    cand = tau;
-            if (cmnd[(size_t) best] > octaveMinAperiodicity && cmnd[(size_t) cand] < octaveRatio * cmnd[(size_t) best])
-            {
-                best = cand;
-                break;
-            }
-        }
-
-        const double aperiodicity = cmnd[(size_t) best];
-        out.confidence = (float) std::clamp (1.0 - aperiodicity, 0.0, 1.0);
-
-        if (aperiodicity > params.voicingThreshold)
-            continue;
-
-        double refined = best;
-        if (best > tauMin && best < tauMax - 1)
-        {
-            const double y0 = cmnd[(size_t) best - 1], y1 = cmnd[(size_t) best], y2 = cmnd[(size_t) best + 1];
+            const double y0 = cmnd[(size_t) tau - 1], y1 = cmnd[(size_t) tau], y2 = cmnd[(size_t) tau + 1];
+            if (y1 > candidateLimit || y1 > y0 || y1 >= y2)
+                continue;
+            if (found.empty())
+                shortest = tau; // the cost ranks this frame's candidates; it must not make low voices unvoiced
             const double denom = y0 - 2.0 * y1 + y2;
-            if (std::abs (denom) > 1e-12)
-                refined += std::clamp (0.5 * (y0 - y2) / denom, -0.5, 0.5);
+            const double shift = denom > 1e-12 ? std::clamp (0.5 * (y0 - y2) / denom, -0.5, 0.5) : 0.0;
+            const double aperiodicity = std::max (0.0, y1 - 0.25 * (y0 - y2) * shift);
+            found.push_back ({ hzToMidi (sampleRate / (tau + shift)),
+                               aperiodicity + longPeriodCost * std::log2 ((double) tau / shortest), aperiodicity });
         }
-
-        out.f0 = sampleRate / refined;
+        if (found.size() > maxCandidates)
+        {
+            std::partial_sort (found.begin(), found.begin() + (ptrdiff_t) maxCandidates, found.end(),
+                               [] (const Candidate& l, const Candidate& r) { return l.cost < r.cost; });
+            found.resize (maxCandidates);
+        }
     }
 
+    choosePath (track, candidates, params.voicingThreshold);
     cleanUpTrack (track, std::max (1, (int) std::lround (params.minVoicedSeconds / params.hopSeconds)));
     return track;
 }

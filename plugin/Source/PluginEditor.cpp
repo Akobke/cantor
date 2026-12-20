@@ -100,7 +100,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     driftSlider.onValueChange = [this] { editTargets ([v = driftSlider.getValue() / 100.0] (cantor::Note& n) { n.driftCorrection = v; }); };
     modulationSlider.onValueChange = [this] { editTargets ([v = modulationSlider.getValue() / 100.0] (cantor::Note& n) { n.modulationScale = v; }); };
 
-    noteEditor.onSelectionChanged = [this] { syncExpressionSliders(); updateButtons(); };
+    noteEditor.onSelectionChanged = [this] { syncExpressionSliders(); describeSelection(); updateButtons(); };
 
     statusLabel.setJustificationType (juce::Justification::centredRight);
     statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffb8bcc6));
@@ -172,6 +172,34 @@ void CantorAudioProcessorEditor::syncScaleBoxes()
     keyBox.setEnabled (scale.type == cantor::Scale::Type::major || scale.type == cantor::Scale::Type::minor);
 }
 
+void CantorAudioProcessorEditor::describeSelection()
+{
+    selectionText.clear();
+    const auto* take = audioProcessor.getTake();
+    const auto& selection = noteEditor.getSelection();
+    if (take == nullptr || selection.size() != 1)
+        return;
+
+    auto pitchName = [] (double midi)
+    {
+        const int nearest = juce::roundToInt (midi), cents = juce::roundToInt (100.0 * (midi - nearest));
+        return juce::MidiMessage::getMidiNoteName (nearest, true, true, 4)
+             + (cents == 0 ? juce::String() : (cents > 0 ? " +" : " ") + juce::String (cents) + " ct");
+    };
+    for (const auto& n : audioProcessor.getNotes())
+    {
+        if (n.id != *selection.begin())
+            continue;
+        const auto e = cantor::measureExpression (take->analysis.track, n);
+        selectionText = pitchName (n.originalPitch);
+        if (n.pitchShift != 0.0)
+            selectionText << " > " << pitchName (n.pitch());
+        selectionText << "  |  " << (e.vibratoRate > 0.0 ? "vibrato " + juce::String (e.vibratoRate, 1) + " Hz, " + juce::String (juce::roundToInt (e.vibratoDepth)) + " ct"
+                                                        : juce::String ("no vibrato"))
+                      << "  |  drift " << juce::roundToInt (e.driftCents) << " ct";
+    }
+}
+
 void CantorAudioProcessorEditor::updateButtons()
 {
     const bool hasTake = audioProcessor.getTake() != nullptr;
@@ -185,13 +213,15 @@ void CantorAudioProcessorEditor::updateButtons()
     muteButton.setEnabled (! noteEditor.getSelection().empty());
     for (auto* c : std::initializer_list<juce::Component*> { &correctButton, &correctStrength, &driftSlider, &modulationSlider })
         c->setEnabled (hasTake);
-    statusLabel.setText (audioProcessor.getStatus(), juce::dontSendNotification);
+    const bool busy = audioProcessor.isTransferArmed() || audioProcessor.isCapturing();
+    statusLabel.setText (busy || selectionText.isEmpty() ? audioProcessor.getStatus() : selectionText, juce::dontSendNotification);
 }
 
 void CantorAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     noteEditor.refresh();
     syncScaleBoxes();
+    describeSelection();
     syncExpressionSliders();
     updateButtons();
 }

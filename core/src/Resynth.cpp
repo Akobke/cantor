@@ -22,11 +22,6 @@ namespace
         return track.frames[i].f0;
     }
 
-    bool voicedAt (const PitchTrack& track, int64_t sample)
-    {
-        return ! track.frames.empty() && frameF0 (track, sample) > 0.0;
-    }
-
     /** Hermite (Catmull-Rom) interpolation; out-of-range samples read as zero. */
     float sampleAt (const float* x, int64_t n, double pos)
     {
@@ -126,20 +121,40 @@ Analysis analyse (const float* samples, int64_t numSamples, double sampleRate)
 {
     Analysis a;
     a.track = PitchDetector().analyse (samples, numSamples, sampleRate);
+    const NoteSegmenter segmenter;
+    a.notes = segmenter.segment (a.track);
+    segmenter.rejectUnclear (a.track, a.notes);
     a.marks = findPitchMarks (samples, numSamples, a.track);
-    a.notes = NoteSegmenter().segment (a.track);
     return a;
 }
 
-std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, const PitchMarks& marks,
-                           const NoteList& notes, const PitchCurveParams& curveParams)
+namespace
 {
-    std::vector<float> out ((size_t) std::max<int64_t> (0, n), 0.0f);
-    if (n <= 0 || track.frames.empty())
-        return out;
-
-    const auto offsets = computePitchOffsets (track, notes, curveParams);
+/** Renders output samples [from, to). The range must start and end in unvoiced audio (or at
+    the ends of the source). */
+void renderRange (const float* x, int64_t n, const PitchTrack& track, const PitchMarks& marks, const NoteList& notes,
+                  const std::vector<float>& offsets, int64_t from, int64_t to, std::vector<float>& out)
+{
+    std::fill (out.begin() + from, out.begin() + to, 0.0f);
     const auto& m = marks.positions;
+
+    // A voiced stretch without any pitch change is copied like unvoiced audio. It begins and
+    // ends at silence or noise, so no pitch-synchronous alignment is needed at its edges.
+    std::vector<char> resynthesise (track.frames.size(), 0);
+    for (size_t i = 0; i < track.frames.size();)
+    {
+        size_t j = i;
+        bool edited = false;
+        for (; j < track.frames.size() && track.isVoiced (j); ++j)
+            edited |= std::abs (offsets[j]) > 1e-6f;
+        std::fill (resynthesise.begin() + (ptrdiff_t) i, resynthesise.begin() + (ptrdiff_t) j, (char) edited);
+        i = j + 1;
+    }
+    auto voicedF0 = [&] (int64_t sample)
+    {
+        const auto i = (size_t) std::clamp<int64_t> ((sample + track.hop / 2) / track.hop, 0, (int64_t) track.frames.size() - 1);
+        return resynthesise[i] ? track.frames[i].f0 : 0.0;
+    };
 
     auto ratioAt = [&] (double t)
     {
@@ -162,9 +177,9 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
     // Output time u maps to source time t. Identity until the time map lands (BL-060).
     auto sourceTimeAt = [] (double u) { return u; };
 
-    double u = 0.0;
+    double u = (double) from;
     bool wasVoiced = false, steppedOffMarks = false;
-    while (u < (double) n)
+    while (u < (double) to)
     {
         const double t = sourceTimeAt (u);
         const auto ts = (int64_t) std::lround (t);
@@ -174,7 +189,7 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
         if (k == m.size() || (k > 0 && ts - m[k - 1] < m[k] - ts))
             k = k == 0 ? 0 : k - 1;
 
-        const double f0 = frameF0 (track, ts);
+        const double f0 = voicedF0 (ts);
         const double expected = f0 > 0.0 ? track.sampleRate / f0 : 0.0;
 
         if (! m.empty() && expected > 0.0 && std::abs ((double) (m[k] - ts)) <= 0.75 * expected)
@@ -224,7 +239,7 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
         // Enter voiced mode on the next mark if it falls within this hop.
         double nextU = u + unvoicedHop;
         auto up = std::upper_bound (m.begin(), m.end(), ts);
-        if (up != m.end() && (double) *up < sourceTimeAt (nextU) && voicedAt (track, *up))
+        if (up != m.end() && (double) *up < sourceTimeAt (nextU) && voicedF0 (*up) > 0.0)
             nextU = (double) *up;
         u = nextU;
     }
@@ -248,12 +263,12 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
     for (size_t g = 0; g < grains.size(); ++g)
     {
         const auto& gr = grains[g];
-        const auto in = g > 0 ? crossfade (grains[g - 1], gr) : Fade { 0, 0, -1.0, 0.0 };
-        const auto outFade = g + 1 < grains.size() ? crossfade (gr, grains[g + 1]) : Fade { (double) n, 0.0, 0, 0 };
+        const auto in = g > 0 ? crossfade (grains[g - 1], gr) : Fade { 0, 0, (double) from, 0.0 };
+        const auto outFade = g + 1 < grains.size() ? crossfade (gr, grains[g + 1]) : Fade { (double) to, 0.0, 0, 0 };
         const double inEnd = in.inBegin + in.inLength;
 
-        const auto first = (int64_t) std::max (0.0, std::ceil (in.inBegin));
-        const auto last = (int64_t) std::min ((double) n - 1, std::floor (outFade.outBegin + outFade.outLength));
+        const auto first = std::max (from, (int64_t) std::ceil (in.inBegin));
+        const auto last = std::min (to - 1, (int64_t) std::floor (outFade.outBegin + outFade.outLength));
         const double srcOffset = gr.src - gr.out;
 
         for (int64_t o = first; o <= last; ++o)
@@ -276,7 +291,7 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
     {
         if (! note.muted)
             continue;
-        for (int64_t s = std::max<int64_t> (0, note.start - fade); s < std::min<int64_t> (n, note.end + fade); ++s)
+        for (int64_t s = std::max (from, note.start - fade); s < std::min (to, note.end + fade); ++s)
         {
             const double in = std::clamp ((double) (s - (note.start - fade)) / fade, 0.0, 1.0);
             const double outFade = std::clamp ((double) (note.end + fade - s) / fade, 0.0, 1.0);
@@ -284,8 +299,67 @@ std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, c
             out[(size_t) s] *= (float) gain;
         }
     }
+}
+} // namespace
 
+std::vector<float> render (const float* x, int64_t n, const PitchTrack& track, const PitchMarks& marks,
+                           const NoteList& notes, const PitchCurveParams& curveParams)
+{
+    std::vector<float> out ((size_t) std::max<int64_t> (0, n), 0.0f);
+    if (n > 0 && ! track.frames.empty())
+        renderRange (x, n, track, marks, notes, computePitchOffsets (track, notes, curveParams), 0, n, out);
     return out;
+}
+
+SampleRange renderChanges (const float* x, int64_t n, const PitchTrack& track, const PitchMarks& marks,
+                           const NoteList& before, const NoteList& after, std::vector<float>& audio,
+                           const PitchCurveParams& curveParams)
+{
+    if (n <= 0 || track.frames.empty() || (int64_t) audio.size() != n)
+        return { 0, 0 };
+
+    const auto oldOffsets = computePitchOffsets (track, before, curveParams);
+    const auto offsets = computePitchOffsets (track, after, curveParams);
+    const auto numFrames = (int64_t) track.frames.size();
+
+    // Changed frames: different pitch offsets, or under a note whose mute state or extent changed.
+    int64_t first = numFrames, last = -1;
+    auto include = [&] (int64_t a, int64_t b) { first = std::min (first, a); last = std::max (last, b); };
+    for (int64_t i = 0; i < numFrames; ++i)
+        if (offsets[(size_t) i] != oldOffsets[(size_t) i])
+            include (i, i);
+    auto includeMutes = [&] (const NoteList& list, const NoteList& other)
+    {
+        for (const auto& note : list)
+            if (note.muted && std::none_of (other.begin(), other.end(), [&] (const Note& o)
+                                            { return o.muted && o.start == note.start && o.end == note.end; }))
+                include (note.start / track.hop - 2, note.end / track.hop + 2);
+    };
+    includeMutes (before, after);
+    includeMutes (after, before);
+    if (last < first)
+        return { 0, 0 };
+
+    // Widen to the middle of an unvoiced gap on each side that is long enough for the last
+    // pitch-synchronous grain to have faded out.
+    const auto gap = (int64_t) std::ceil (0.06 * track.sampleRate / track.hop);
+    auto unvoicedRun = [&] (int64_t i, int64_t direction)
+    {
+        int64_t run = 0;
+        while (i >= 0 && i < numFrames)
+        {
+            run = track.isVoiced ((size_t) i) ? 0 : run + 1;
+            if (run >= gap)
+                return i - direction * (gap / 2);
+            i += direction;
+        }
+        return i;
+    };
+    const int64_t a = unvoicedRun (std::clamp<int64_t> (first, 0, numFrames - 1), -1);
+    const int64_t b = unvoicedRun (std::clamp<int64_t> (last, 0, numFrames - 1), 1);
+    const SampleRange range { std::clamp<int64_t> (a * track.hop, 0, n), b >= numFrames ? n : std::clamp<int64_t> (b * track.hop, 0, n) };
+    renderRange (x, n, track, marks, after, offsets, range.start, range.end, audio);
+    return range;
 }
 
 } // namespace cantor

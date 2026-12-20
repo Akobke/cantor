@@ -6,7 +6,8 @@ namespace cantor
 {
 
 /** Turns a pitch track into notes: voiced regions (bridging short gaps) are split where
-    the vibrato-smoothed pitch moves to a new stable level. */
+    the vibrato-smoothed pitch moves to a new stable level, and where the level dips between
+    two repeated notes of the same pitch. */
 class NoteSegmenter
 {
 public:
@@ -17,12 +18,23 @@ public:
         double smoothingSeconds = 0.12;   // ~ one vibrato cycle; removes modulation before splitting
         double splitThreshold = 0.7;      // semitones away from the current note centre ...
         double splitHoldSeconds = 0.05;   // ... sustained for this long starts a new note
+        double dipDb = 8.0;               // level dip that separates repeated notes
+        double dipMinNoteSeconds = 0.08;  // each side of a dip must last this long
+        // Confidence a note must reach in its clearest 10 % of frames. Breath resonates in the
+        // vocal tract above ~250 Hz; lower pitches can only be the voice, which may be rough.
+        double clearPitch = 0.9;
+        double clearPitchLow = 0.8;
+        double lowPitchHz = 250.0;
     };
 
     NoteSegmenter() = default;
     explicit NoteSegmenter (Params p) : params (p) {}
 
     NoteList segment (const PitchTrack& track) const;
+
+    /** Removes notes whose pitch never gets clear (breath, whisper, noise) and marks their
+        frames unvoiced, so they are played back untouched. */
+    void rejectUnclear (PitchTrack& track, NoteList& notes) const;
 
 private:
     Params params;

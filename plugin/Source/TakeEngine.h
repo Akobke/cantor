@@ -112,6 +112,7 @@ private:
     std::atomic<bool> busy { false };
 
     std::shared_ptr<const TakeData> take; // worker only
+    std::shared_ptr<const TakeData> renderedTake; // worker only: take that `current` was rendered from
     cantor::NoteList lastNotes;           // worker only: notes of the latest render
 
     // Publication of rendered audio to the audio thread.

@@ -77,6 +77,65 @@ namespace
     }
 }
 
+namespace
+{
+    /** Frames (relative to `r.begin`) where the level dips by `dipDb` below the peaks on both
+        sides, at least `minFrames` from the region's ends and from each other. */
+    std::vector<size_t> levelDips (const PitchTrack& track, Range r, double dipDb, size_t minFrames)
+    {
+        const size_t len = r.end - r.begin;
+        auto db = [&] (size_t k) { return 20.0 * std::log10 (std::max (1e-6f, track.frames[r.begin + k].rms)); };
+
+        std::vector<size_t> dips;
+        size_t start = 0, low = 0;
+        double peak = -200.0, lowest = 0.0;
+        bool falling = false;
+        for (size_t k = 0; k < len; ++k)
+        {
+            const double level = db (k);
+            if (! falling && level > peak) peak = level;
+            if (! falling && level < peak - dipDb) { falling = true; lowest = level; low = k; }
+            if (! falling)
+                continue;
+            if (level < lowest) { lowest = level; low = k; }
+            if (level > lowest + dipDb)
+            {
+                if (low - start >= minFrames && len - low >= minFrames)
+                {
+                    dips.push_back (low);
+                    start = low;
+                }
+                falling = false;
+                peak = level;
+            }
+        }
+        return dips;
+    }
+}
+
+void NoteSegmenter::rejectUnclear (PitchTrack& track, NoteList& notes) const
+{
+    auto unclear = [&] (const Note& note)
+    {
+        const auto a = (size_t) std::max<int64_t> (0, (note.start + track.hop - 1) / track.hop);
+        const auto b = std::min (track.frames.size(), (size_t) ((note.end + track.hop - 1) / track.hop));
+        std::vector<float> confidence;
+        for (size_t i = a; i < b; ++i)
+            if (track.isVoiced (i))
+                confidence.push_back (track.frames[i].confidence);
+        if (confidence.empty())
+            return true;
+        auto p90 = confidence.begin() + (ptrdiff_t) (confidence.size() * 9 / 10);
+        std::nth_element (confidence.begin(), p90, confidence.end());
+        if (*p90 >= (midiToHz (note.originalPitch) < params.lowPitchHz ? params.clearPitchLow : params.clearPitch))
+            return false;
+        for (size_t i = a; i < b; ++i)
+            track.frames[i].f0 = 0.0;
+        return true;
+    };
+    notes.erase (std::remove_if (notes.begin(), notes.end(), unclear), notes.end());
+}
+
 NoteList NoteSegmenter::segment (const PitchTrack& track) const
 {
     const double frameSeconds = track.hop / track.sampleRate;
@@ -150,6 +209,12 @@ NoteList NoteSegmenter::segment (const PitchTrack& track) const
             count = 0;
             outCount = 0;
         }
+        // Repeated notes: add level dips that are not already close to a pitch split.
+        const size_t dipFrames = toFrames (params.dipMinNoteSeconds);
+        for (const size_t dip : levelDips (track, region, params.dipDb, dipFrames))
+            if (std::none_of (boundaries.begin(), boundaries.end(), [&] (size_t b) { return (b > dip ? b - dip : dip - b) < dipFrames; }))
+                boundaries.push_back (dip);
+        std::sort (boundaries.begin(), boundaries.end());
         boundaries.push_back (len);
 
         // Absorb segments that are too short into their predecessor.
