@@ -62,7 +62,7 @@ public:
     {
         std::shared_ptr<const TakeData> take;
         cantor::NoteList notes;
-        bool ownsFile = false; // the take file was created for this take
+        bool ownsFile = false; // the take file is our copy of a loaded file (never a recording)
     };
     /** Polled from the message thread: a newly analysed take, if any. */
     std::optional<Result> popResult();
@@ -70,12 +70,14 @@ public:
     bool isBusy() const { return busy.load(); }
 
     static juce::File takesFolder();
+    /** For tests: keeps their takes out of the user's folder. Call before any engine exists. */
+    static void setTakesFolder (const juce::File&);
 
 private:
     void run() override;
     void drainCapture();
     void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
-                    std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom = {});
+                    std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom = {}, bool recorded = false);
     void conformToRate();
     void renderNow (const cantor::NoteList& notes);
     void publish (std::unique_ptr<RenderedTake> take);

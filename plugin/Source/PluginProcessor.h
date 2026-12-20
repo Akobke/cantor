@@ -85,6 +85,14 @@ private:
     juce::String lastStatus;
     std::optional<cantor::NoteList> gestureStart;
 
+    // State restored by the host whose take has not loaded (yet): saved again as it was, so a
+    // slow load, a missing file or an early save cannot lose the user's edits. Hosts may call
+    // the state functions from any thread.
+    juce::CriticalSection restoredLock;
+    juce::ValueTree restored;
+    bool restoredReplaced = false; // the user has since loaded or recorded something else
+    void userReplacesTake();
+
     std::atomic<uint32_t> packedScale { 0xfff << 8 }; // type | root << 4 | custom mask << 8; hosts may restore state off the message thread
 
     // Audio <-> message thread flags.

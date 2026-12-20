@@ -79,8 +79,14 @@ TakeEngine::~TakeEngine()
     published.store (nullptr);
 }
 
+namespace { juce::File takesFolderOverride; }
+
+void TakeEngine::setTakesFolder (const juce::File& folder) { takesFolderOverride = folder; }
+
 juce::File TakeEngine::takesFolder()
 {
+    if (takesFolderOverride != juce::File())
+        return takesFolderOverride;
     return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
         .getChildFile ("Application Support/Cantor/Takes");
 }
@@ -235,7 +241,7 @@ void TakeEngine::run()
             if (! audio.empty())
             {
                 auto file = takesFolder().getChildFile (juce::Uuid().toString() + ".wav");
-                setSource (std::move (audio), sampleRate.load(), *job.finishCaptureAt, file, std::nullopt, true);
+                setSource (std::move (audio), sampleRate.load(), *job.finishCaptureAt, file, std::nullopt, true, {}, true);
             }
             else
             {
@@ -321,7 +327,7 @@ void TakeEngine::drainCapture()
 }
 
 void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timelineStart, juce::File file,
-                            std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom)
+                            std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom, bool recorded)
 {
     busy.store (true);
     setStatus ("Analysing...");
@@ -343,7 +349,7 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
 
     {
         std::lock_guard<std::mutex> l (resultLock);
-        bool ownsFile = persist;
+        bool ownsFile = persist && ! recorded;
         if (result) // replaced before the processor saw it: nothing else refers to its file
         {
             if (result->take->file == file)

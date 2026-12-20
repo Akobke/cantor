@@ -195,12 +195,18 @@ void CantorAudioProcessor::timerCallback()
 {
     if (captureEnded.exchange (false))
     {
+        userReplacesTake();
         engine.finishCapture (captureStart.load());
         sendChangeMessage();
     }
 
     if (auto result = engine.popResult())
     {
+        {
+            const juce::ScopedLock l (restoredLock);
+            if (restoredReplaced || result->take->file == juce::File (restored["takeFile"].toString()))
+                restored = {};
+        }
         if (take != nullptr && take->id == result->take->id)
         {
             // The same take at a new sample rate: convert the notes as they are now, including
@@ -336,7 +342,14 @@ void CantorAudioProcessor::setTransferArmed (bool armed)
 
 void CantorAudioProcessor::loadAudioFile (const juce::File& file)
 {
+    userReplacesTake();
     engine.loadFile (file, 0, std::nullopt, true);
+}
+
+void CantorAudioProcessor::userReplacesTake()
+{
+    const juce::ScopedLock l (restoredLock);
+    restoredReplaced = true;
 }
 
 void CantorAudioProcessor::setPreviewPlaying (bool shouldPlay)
@@ -360,7 +373,14 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("scaleType", (int) scale.type, nullptr);
     state.setProperty ("scaleRoot", scale.root, nullptr);
     state.setProperty ("scaleCustom", (int) scale.customMask, nullptr);
-    if (take != nullptr)
+    const juce::ScopedLock l (restoredLock);
+    if (restored.isValid())
+    {
+        for (const char* name : { "takeFile", "timelineStart", "sampleRate" })
+            state.setProperty (name, restored[name], nullptr);
+        state.appendChild (restored.getChildWithName ("Notes").createCopy(), nullptr);
+    }
+    else if (take != nullptr)
     {
         state.setProperty ("takeFile", take->file.getFullPathName(), nullptr);
         state.setProperty ("timelineStart", (juce::int64) take->timelineStart, nullptr);
@@ -385,9 +405,15 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     setScale ({ (cantor::Scale::Type) juce::jlimit (0, 3, (int) state["scaleType"]), (int) state["scaleRoot"],
                 (uint16_t) (int) state.getProperty ("scaleCustom", 0xfff) });
 
-    const juce::File file (state["takeFile"].toString());
-    if (! file.existsAsFile())
+    const auto path = state["takeFile"].toString();
+    {
+        const juce::ScopedLock l (restoredLock);
+        restored = path.isNotEmpty() ? state.createCopy() : juce::ValueTree();
+        restoredReplaced = false;
+    }
+    if (path.isEmpty())
         return;
+    const juce::File file (path); // if it is missing, the engine's status says so
 
     engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false,
                      (double) state.getProperty ("sampleRate", 0.0));

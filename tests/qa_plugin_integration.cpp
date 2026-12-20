@@ -8,6 +8,7 @@
 
 #include <JuceHeader.h>
 
+#include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "cantor/PitchDetector.h"
 
@@ -692,7 +693,13 @@ bool shiftAll (cantor::NoteList& notes, double st)
 /** What is heard must be the render of the notes that are shown. */
 bool heardMatchesShown (Proc& p, FakeHead& head)
 {
+    // Wait until the engine has had nothing to do for a while: under load, a queued take can need longer.
     pump (500);
+    for (int i = 0, idle = 0; i < 500 && idle < 15; ++i)
+    {
+        idle = p.getStatus().endsWith (" notes") ? idle + 1 : 0;
+        pump (20);
+    }
     return p.getTake() != nullptr && waitForPlayback (p, head, p.getTake()->timelineStart, expectedRender (*p.getTake(), p.getNotes()), 3000);
 }
 }
@@ -793,9 +800,414 @@ TEST ("qa2: a failed load does not discard an edit's render")
     file.deleteFile();
 }
 
+namespace
+{
+void setRate (Proc& p, double rate)
+{
+    p.setRateAndBufferSizeDetails (rate, 2048);
+    p.prepareToPlay (rate, 2048);
+}
+
+/** Pumps until the shown take is at `rate` and the worker has settled. */
+void settle (Proc& p, double rate)
+{
+    for (int i = 0; i < 400 && (p.getTake() == nullptr || p.getTake()->sampleRate != rate); ++i) pump (20);
+    pump (500);
+}
+
+/** Largest distance (samples) between `notes` and `reference` scaled by `ratio`; -1 if not comparable. */
+double noteError (const cantor::NoteList& notes, const cantor::NoteList& reference, double ratio)
+{
+    if (notes.size() != reference.size() || notes.empty()) return -1.0;
+    double worst = 0.0;
+    for (size_t i = 0; i < notes.size(); ++i)
+        worst = std::max ({ worst, std::abs ((double) notes[i].start - (double) reference[i].start * ratio), std::abs ((double) notes[i].end - (double) reference[i].end * ratio) });
+    return worst;
+}
+
+juce::File stateFile (const juce::MemoryBlock& mb)
+{
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    return xml != nullptr && xml->hasAttribute ("takeFile") ? juce::File (xml->getStringAttribute ("takeFile")) : juce::File();
+}
+}
+
+static void twoQuickRateChanges (std::initializer_list<int> gaps)
+{
+    const auto file = melodyFile (10.0, 0.0);
+    for (int gap : gaps)
+        for (bool back : { false, true })
+        {
+            FakeHead head;
+            Proc p;
+            setup (p, head, 44100.0, 1, 2048);
+            p.loadAudioFile (file);
+            CHECK (waitForTake (p));
+            rememberTake (p);
+            pump (300);
+            const auto original = p.getNotes();
+            CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 2.0); }));
+            setRate (p, 48000.0);
+            if (gap > 0) pump (gap);
+            CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 3.0); }));
+            const double rate = back ? 44100.0 : 96000.0;
+            setRate (p, rate);
+            pump (60);
+            settle (p, rate);
+            const double ratio = rate / 44100.0;
+            CHECK_MSG (p.getTake()->sampleRate == rate, "gap %d back %d: ended at %.0f Hz", gap, back, p.getTake()->sampleRate);
+            CHECK_MSG (heardMatchesShown (p, head), "gap %d back %d: playback differs", gap, back);
+            const double err = noteError (p.getNotes(), original, ratio);
+            CHECK_MSG (err >= 0.0 && err <= 2.0 && p.getNotes()[0].pitchShift == 3.0, "gap %d back %d: note error %.1f", gap, back, err);
+            for (double want : { 2.0, 0.0 })
+            {
+                CHECK (p.undo());
+                CHECK_MSG (p.getNotes()[0].pitchShift == want && noteError (p.getNotes(), original, ratio) <= 2.0, "gap %d back %d: undo to %.0f", gap, back, want);
+            }
+            CHECK (heardMatchesShown (p, head));
+            CHECK (p.redo() && p.redo() && p.getNotes()[0].pitchShift == 3.0);
+            CHECK (heardMatchesShown (p, head));
+        }
+    file.deleteFile();
+}
+TEST ("qa3: two rate changes 0 and 15 ms apart, undo and redo after conversion") { twoQuickRateChanges ({ 0, 15 }); }
+TEST ("qa3: two rate changes 60 and 200 ms apart, undo and redo after conversion") { twoQuickRateChanges ({ 60, 200 }); }
+
+TEST ("qa3: a load immediately followed by a rate change")
+{
+    const auto a = melodyFile (6.0, 0.0), b = melodyFile (10.0, 4.0);
+    for (int gap : { 0, 10, 40, 80, 150 })
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (a);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        pump (300);
+        p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 5.0); });
+        p.loadAudioFile (b);
+        if (gap > 0) pump (gap);
+        setRate (p, 48000.0);
+        for (int i = 0; i < 300 && (p.getTake()->sampleRate != 48000.0 || p.getTake()->audio.size() < 400000); ++i) pump (20);
+        rememberTake (p);
+        CHECK_MSG (p.getTake()->sampleRate == 48000.0 && std::abs ((double) p.getTake()->audio.size() - 480000.0) < 10.0, "gap %d: %zu samples at %.0f", gap, p.getTake()->audio.size(), p.getTake()->sampleRate);
+        CHECK_MSG (heardMatchesShown (p, head), "gap %d: playback differs", gap);
+        const double err = noteError (p.getNotes(), p.getTake()->analysis.notes, 1.0);
+        CHECK_MSG (! p.getNotes().empty() && p.getNotes()[0].pitchShift == 0.0 && ! p.canUndo() && err >= 0.0 && err < 1500.0, "gap %d: notes do not fit the new take (error %.0f)", gap, err);
+        CHECK (p.getTake()->file.existsAsFile());
+    }
+    a.deleteFile();
+    b.deleteFile();
+}
+
+TEST ("qa3: a rate change in the middle of dragging a note")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 2048);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    rememberTake (p);
+    const auto original = p.getNotes();
+    std::unique_ptr<juce::AudioProcessorEditor> editor (p.createEditor());
+    editor->setVisible (true);
+    NoteEditor* roll = nullptr;
+    for (auto* c : editor->getChildren())
+        if (auto* r = dynamic_cast<NoteEditor*> (c)) roll = r;
+    pump (300);
+    if (roll == nullptr || original.size() < 2) { CHECK (false); return; }
+    const auto down = roll->noteBounds (p.getNotes()[1]).getCentre();
+    const auto event = [&] (float dy)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), down.translated (0.0f, dy), juce::ModifierKeys::leftButtonModifier,
+                                 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, roll, roll, now, down, now, 1, dy != 0.0f);
+    };
+    roll->mouseDown (event (0.0f));
+    roll->mouseDrag (event (-40.0f));
+    pump (100);
+    CHECK (p.getNotes()[1].pitchShift > 0.0);
+    setRate (p, 48000.0);
+    settle (p, 48000.0);
+    roll->mouseDrag (event (-60.0f));
+    roll->mouseUp (event (-60.0f));
+    pump (100);
+    const double ratio = 48000.0 / 44100.0;
+    const double err = noteError (p.getNotes(), original, ratio);
+    CHECK_MSG (err >= 0.0 && err <= 2.0, "after the drag, notes are off by up to %.0f samples", err);
+    CHECK (heardMatchesShown (p, head));
+    while (p.canUndo()) p.undo();
+    CHECK_MSG (noteError (p.getNotes(), original, ratio) <= 2.0 && p.getNotes()[1].pitchShift == 0.0, "undo does not restore the notes: error %.0f", noteError (p.getNotes(), original, ratio));
+    editor.reset();
+    file.deleteFile();
+}
+
+TEST ("qa3: rate changes during a slider-style gesture")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    for (bool startedEditing : { false, true })
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (file);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        pump (300);
+        const auto original = p.getNotes();
+        const auto step = [&] (double v) { auto n = p.getNotes(); for (auto& k : n) k.modulationScale = v; p.updateDuringGesture (n); };
+        p.beginGesture();
+        if (startedEditing) step (0.8);
+        setRate (p, 48000.0);
+        settle (p, 48000.0);
+        step (0.5);
+        step (0.2);
+        CHECK (heardMatchesShown (p, head));
+        CHECK (p.undo() && ! p.canUndo());
+        CHECK_MSG (noteError (p.getNotes(), original, 48000.0 / 44100.0) <= 2.0 && p.getNotes()[0].modulationScale == 1.0, "undo after gesture, editing %d", startedEditing);
+    }
+    file.deleteFile();
+}
+
+TEST ("qa3: timeline position and notes survive sample-rate round trips")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 96000.0, 1, 2048);
+    CHECK (transfer (p, head, melody (96000.0), 1000001, "2048"));
+    rememberTake (p);
+    const auto original = p.getNotes();
+    for (int i = 0; i < 3; ++i)
+    {
+        setRate (p, 44100.0);
+        settle (p, 44100.0);
+        setRate (p, 96000.0);
+        settle (p, 96000.0);
+        const double err = noteError (p.getNotes(), original, 1.0);
+        CHECK_MSG (std::abs ((double) (p.getTake()->timelineStart - 1000001)) <= 2.0 && err >= 0.0 && err <= 2.0,
+                   "trip %d: take moved %lld, notes %.0f samples", i + 1, (long long) (p.getTake()->timelineStart - 1000001), err);
+    }
+    CHECK (heardMatchesShown (p, head));
+    file.deleteFile();
+}
+
+// Files that belong to the user or that any saved project refers to must never be deleted.
+// `seconds`: length of the two source files. Must differ between tests, see the clean-up below.
+static void filesInUseSurvive (int secondsA, int secondsB, bool randomOperations, unsigned seed)
+{
+    const auto a = melodyFile (secondsA, 0.0), b = melodyFile (secondsB, 4.0);
+    const auto restored = TakeEngine::takesFolder().getChildFile (juce::Uuid().toString() + ".wav"); // as left by an earlier session
+    CHECK (a.copyFileTo (restored));
+    createdTakes.push_back (restored);
+    const auto inTakes = TakeEngine::takesFolder().getChildFile (juce::Uuid().toString() + ".wav"); // user loads a file that lives in the takes folder
+    CHECK (b.copyFileTo (inTakes));
+    createdTakes.push_back (inTakes);
+    const double secondsOfB = 2.0 * std::ceil (secondsB / 2.0); // melodyFile repeats a 2 s phrase
+    const auto folderBefore = TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav");
+
+    juce::MemoryBlock savedProject;
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (a);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 2.0); });
+        p.getStateInformation (savedProject);
+    }
+    const auto savedFile = stateFile (savedProject);
+    juce::MemoryBlock external;
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (savedProject.getData(), (int) savedProject.getSize());
+        xml->setAttribute ("takeFile", restored.getFullPathName());
+        juce::AudioProcessor::copyXmlToBinary (*xml, external);
+    }
+    std::vector<juce::File> keep { a, b, restored, inTakes, savedFile };
+    std::vector<juce::MemoryBlock> states { savedProject, external };
+
+    // Fixed sequences first: a restore followed at once by a load or a rate change.
+    for (int kind = 0; kind < 3 && ! randomOperations; ++kind)
+        for (int gap : { 0, 30, 120 })
+            for (bool blocked : { false, true }) // blocked: the message thread cannot pick up results
+            {
+                FakeHead head;
+                Proc p;
+                setup (p, head, 44100.0, 1, 2048);
+                const auto wait = [&] (int ms) { if (blocked) juce::Thread::sleep (ms); else pump (ms); };
+                p.setStateInformation (external.getData(), (int) external.getSize());
+                if (gap > 0) wait (gap);
+                if (kind != 0) setRate (p, 48000.0);
+                if (gap > 0) wait (gap);
+                if (kind != 1) p.loadAudioFile (b);
+                wait (400);
+                settle (p, kind == 0 ? 44100.0 : 48000.0);
+                rememberTake (p);
+                for (const auto& f : keep)
+                    CHECK_MSG (f.existsAsFile(), "kind %d gap %d blocked %d: deleted %s", kind, gap, blocked, f.getFileName().toRawUTF8());
+                CHECK_MSG (p.getTake()->file.existsAsFile(), "kind %d gap %d blocked %d: shown take has no file", kind, gap, blocked);
+            }
+
+    std::mt19937 rng (seed);
+    int ops = 0, restoredStates = 0;
+    const auto start = juce::Time::getMillisecondCounter();
+    while (randomOperations && juce::Time::getMillisecondCounter() - start < 7000)
+    {
+        FakeHead head;
+        Proc p;
+        double rate = 44100.0;
+        setup (p, head, rate, 1, 2048);
+        for (int i = 0; i < 14; ++i, ++ops)
+        {
+            switch (rng() % 7)
+            {
+                case 0: p.loadAudioFile (a); break;
+                case 1: p.loadAudioFile (rng() % 2 ? b : inTakes); break;
+                case 2: case 3: { const auto& s = states[rng() % states.size()]; p.setStateInformation (s.getData(), (int) s.getSize()); ++restoredStates; break; }
+                case 4: setRate (p, rate = rate == 44100.0 ? 48000.0 : 44100.0); break;
+                case 5: p.applyEdit ([&] (cantor::NoteList& n) { return shiftAll (n, (double) (rng() % 5)); }); break;
+                default: p.undo(); break;
+            }
+            const int ms = (int) (rng() % 150);
+            if (rng() % 2) juce::Thread::sleep (ms); else if (ms > 0) pump (ms);
+            juce::MemoryBlock mb;
+            p.getStateInformation (mb);
+            if (const auto f = stateFile (mb); f != juce::File())
+            {
+                if (std::find (keep.begin(), keep.end(), f) == keep.end()) { keep.push_back (f); createdTakes.push_back (f); }
+                if (states.size() < 12) states.push_back (mb);
+            }
+            for (const auto& f : keep)
+                if (! f.existsAsFile()) { CHECK_MSG (false, "op %d: a file in use was deleted: %s", ops, f.getFileName().toRawUTF8()); return; }
+        }
+        p.loadAudioFile (b);
+        pump (200);
+        CHECK_MSG (heardMatchesShown (p, head), "after %d operations playback differs from the notes shown", ops);
+        CHECK_MSG (std::abs ((double) p.getTake()->audio.size() / rate - secondsOfB) < 0.01, "after %d operations the last loaded take is not the one shown", ops);
+        rememberTake (p);
+    }
+    // Takes shown only briefly between two checks keep their file. Remove them: this test's files
+    // are recognised by lengths no other test uses (shards share the folder).
+    for (const auto& f : TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+        for (int length : { secondsA * 44100, secondsA * 48000, secondsB * 44100, secondsB * 48000 })
+            if (! folderBefore.contains (f) && std::abs (f.getSize() - 4 * length) < 200)
+                createdTakes.push_back (f);
+    std::printf ("    %d operations, %d restores, %zu files watched\n", ops, restoredStates, keep.size());
+    a.deleteFile();
+    b.deleteFile();
+}
+TEST ("qa3: a restore followed by a load or rate change deletes no file in use") { filesInUseSurvive (23, 29, false, 0); }
+TEST ("qa3: random operations delete no file in use (1)") { filesInUseSurvive (7, 19, true, 11); }
+TEST ("qa3: random operations delete no file in use (2)") { filesInUseSurvive (9, 22, true, 12); }
+TEST ("qa3: random operations delete no file in use (3)") { filesInUseSurvive (11, 26, true, 13); }
+
+TEST ("qa3: only takes never shown lose their file")
+{
+    const auto a = melodyFile (18.0, 0.0), b = melodyFile (16.0, 4.0);
+    const auto count = [] (int seconds)
+    {
+        int n = 0;
+        for (const auto& f : TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+            n += std::abs (f.getSize() - 4 * seconds * 44100) < 200 || std::abs (f.getSize() - 4 * seconds * 48000) < 200;
+        return n;
+    };
+    // Waits for the engine to start and finish a job without running the message thread.
+    const auto finishJob = [] (Proc& p)
+    {
+        const auto idle = [&] { return p.getStatus().endsWith (" notes"); };
+        for (int i = 0; i < 5000 && idle(); ++i) juce::Thread::sleep (1);
+        for (int i = 0; i < 15000 && ! idle(); ++i) juce::Thread::sleep (1);
+    };
+    for (bool convert : { false, true })
+    {
+        const int beforeA = count (18), beforeB = count (16);
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (a);
+        finishJob (p); // the message thread is busy: the take is never picked up
+        CHECK_MSG (count (18) == beforeA + 1 && p.getTake() == nullptr, "take was not analysed in time");
+        if (convert) { setRate (p, 48000.0); finishJob (p); }
+        p.loadAudioFile (b);
+        finishJob (p);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        CHECK_MSG (count (18) == beforeA && count (16) == beforeB + 1, "convert %d: %d old and %d new files", convert, count (18) - beforeA, count (16) - beforeB);
+    }
+    CHECK (a.existsAsFile() && b.existsAsFile());
+    a.deleteFile();
+    b.deleteFile();
+}
+
+TEST ("qa3: saving while a restored take is loading keeps the take")
+{
+    const auto file = melodyFile (10.0, 0.0);
+    juce::MemoryBlock saved;
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        p.loadAudioFile (file);
+        CHECK (waitForTake (p));
+        rememberTake (p);
+        p.getStateInformation (saved);
+    }
+    {
+        FakeHead head;
+        Proc q;
+        setup (q, head, 44100.0, 1, 2048);
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        juce::MemoryBlock again;
+        q.getStateInformation (again);
+        CHECK_MSG (stateFile (again) == stateFile (saved), "saved right after the restore: the state has no take");
+    }
+    {
+        Proc q; // a host need not prepare the plugin before saving
+        q.setStateInformation (saved.getData(), (int) saved.getSize());
+        pump (1500);
+        juce::MemoryBlock again;
+        q.getStateInformation (again);
+        CHECK_MSG (stateFile (again) == stateFile (saved), "restored, never prepared, saved 1.5 s later: the state has no take");
+    }
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+        const auto missing = file.getSiblingFile ("cantor_qa_missing.wav");
+        xml->setAttribute ("takeFile", missing.getFullPathName());
+        juce::MemoryBlock moved, again;
+        juce::AudioProcessor::copyXmlToBinary (*xml, moved);
+        Proc q;
+        q.setStateInformation (moved.getData(), (int) moved.getSize());
+        pump (200);
+        q.getStateInformation (again);
+        CHECK_MSG (stateFile (again) == missing, "take file temporarily missing: saving drops the reference and the edits");
+        const auto noteCount = [] (const juce::MemoryBlock& mb)
+        {
+            const auto x = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+            const auto* n = x->getChildByName ("Notes");
+            return n != nullptr ? n->getNumChildElements() : 0;
+        };
+        CHECK_MSG (noteCount (moved) > 0 && noteCount (again) == noteCount (moved), "%d of %d notes kept", noteCount (again), noteCount (moved));
+
+        // Loading something else replaces the missing take for good.
+        FakeHead head;
+        setup (q, head, 44100.0, 1, 2048);
+        q.loadAudioFile (file);
+        CHECK (waitForTake (q));
+        q.getStateInformation (again);
+        CHECK_MSG (stateFile (again) == q.getTake()->file, "a newly loaded take is not the one saved");
+    }
+    file.deleteFile();
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
+    // A private folder: never the user's takes, nor those of shards running at the same time.
+    const auto takes = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cantor_test_" + juce::Uuid().toString());
+    TakeEngine::setTakesFolder (takes);
     const bool sharded = argc == 4 && std::strcmp (argv[1], "--shard") == 0;
     const int shard = sharded ? std::atoi (argv[2]) : 0, shards = sharded ? std::atoi (argv[3]) : 1;
     const char* filter = argc > 1 && ! sharded ? argv[1] : nullptr;
@@ -810,8 +1222,7 @@ int main (int argc, char** argv)
         std::fflush (stdout);
         ++run;
     }
-    for (auto& f : createdTakes)
-        f.deleteFile();
+    takes.deleteRecursively();
     std::printf ("%d tests, %d failed checks\n", run, cantor_test::failures());
     return cantor_test::failures() == 0 && run > 0 ? 0 : 1;
 }

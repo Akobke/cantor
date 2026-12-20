@@ -120,8 +120,8 @@ target_link_libraries(qa_plugin_integration PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 # Mostly waits on the worker thread, so the tests are split over processes: run ctest -j8.
-foreach(shard RANGE 7)
-    add_test(NAME qa_plugin_integration_${shard} COMMAND qa_plugin_integration --shard ${shard} 8)
+foreach(shard RANGE 11)
+    add_test(NAME qa_plugin_integration_${shard} COMMAND qa_plugin_integration --shard ${shard} 12)
     set_tests_properties(qa_plugin_integration_${shard} PROPERTIES TIMEOUT 900)
 endforeach()
 
