@@ -87,7 +87,8 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-079 | Edit made during a rate conversion may be overwritten by converted notes (QA, by review) | P3 | S | done | 046 |
 | BL-077 | Visual/manual UI verification of piano roll in Standalone (Live 12 → BL-073) | P0 | S | done | 020 |
 | BL-074 | Presets / automatable global params (e.g. dry/wet, correction macros) | P2 | M | todo | 030 |
-| BL-100 | Suspected clicks in OS_VV6_105 at −7 st (1.44, 10.58, 15.15 s); listen first | P1 | S | todo | 072 |
+| BL-100 | Suspected clicks in OS_VV6_105 at −7 st (1.44, 10.58, 15.15 s); listen first | P1 | S | done | 072 |
+| BL-108 | "Fuzz" (buzzy roughness) on large downward shifts, heard at −7 st; find the shift where it becomes audible and reduce it (breath noise inside voiced notes is made periodic by PSOLA) | P1 | M | todo | 041 |
 | BL-101 | Tremolo ≥ 10 dB splits one note; repeats more than 24 dB down are missed | P2 | M | todo | 013 |
 | BL-102 | Rough speech/rap loses syllables (spoken 7.0 → 3.2 s, Party_At 8.1 → 5.1 s covered) | P2 | M | todo | 012 |
 | BL-103 | Octave-low after a leap in reverb; wide slow vibrato splits; ±100 cents at 80 Hz loses voicing | P2 | M | todo | 012 |

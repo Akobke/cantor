@@ -20,6 +20,9 @@ listened to and accepted; then timing edits. Branch `sprint-3`.
 | 5. Buffer size change | Changed during playback (512 ↔ 128): user heard no clicks or dropouts |
 | 6. Loop/jump during Transfer | loop wrap ended the take cleanly (step 2) |
 
+BL-100 by ear: no clicks at the three spots (sample steps no larger than the original's). User hears
+"fuzz" at −7 st → BL-108.
+
 Tooling note: Live ignores background clicks in its browser and save dialog; the user placed the
 clip and saved the set.
 
