@@ -111,6 +111,10 @@ namespace NoteOps
         neighbour it runs into is squeezed. Returns false when nothing changed. */
     bool resizeTime (NoteList& notes, uint32_t id, bool endEdge, int64_t position, int64_t length, int64_t minLength);
 
+    /** Drops every timing edit when any note sounds outside [0, length), out of order or
+        overlapping (a damaged or hand-edited state). Returns false when it did. */
+    bool validateTiming (NoteList& notes, int64_t length);
+
     /** Shift so the note's centre lands on the nearest pitch of `scale`, scaled by strength 0..1. */
     double centreCorrectionShift (const Note& note, double strength, const Scale& scale = {});
 }

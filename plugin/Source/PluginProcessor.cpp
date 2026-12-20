@@ -1,9 +1,14 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <cstring>
+
 namespace
 {
     constexpr int timerHz = 20;
+
+    uint64_t bitsOf (double d) { uint64_t u; std::memcpy (&u, &d, sizeof u); return u; }
+    double doubleFromBits (uint64_t u) { double d; std::memcpy (&d, &u, sizeof d); return d; }
 
     juce::ValueTree notesToTree (const cantor::NoteList& notes)
     {
@@ -15,6 +20,7 @@ namespace
             t.setProperty ("start", (juce::int64) n.start, nullptr);
             t.setProperty ("end", (juce::int64) n.end, nullptr);
             t.setProperty ("originalPitch", n.originalPitch, nullptr);
+            t.setProperty ("originalPitchBits", juce::String::toHexString ((juce::int64) bitsOf (n.originalPitch)), nullptr);
             t.setProperty ("pitchShift", n.pitchShift, nullptr);
             t.setProperty ("driftCorrection", n.driftCorrection, nullptr);
             t.setProperty ("modulationScale", n.modulationScale, nullptr);
@@ -39,6 +45,8 @@ namespace
             n.start = (juce::int64) t["start"];
             n.end = (juce::int64) t["end"];
             n.originalPitch = t["originalPitch"];
+            if (t.hasProperty ("originalPitchBits")) // exact; the decimal text drops the last bit
+                n.originalPitch = doubleFromBits ((uint64_t) t["originalPitchBits"].toString().getHexValue64());
             n.pitchShift = t["pitchShift"];
             n.driftCorrection = t["driftCorrection"];
             n.modulationScale = t.getProperty ("modulationScale", 1.0);

@@ -267,8 +267,9 @@ TEST ("timing render: incremental update equals full render across timing edits"
     };
     const auto id = [&] (int i) { return notes[(size_t) i].id; };
     step ("move", [&] (NoteList& l) { NoteOps::moveTime (l, { id (1) }, at (0.08), f.n, at (0.03)); }, f.n);
-    step ("shift moved note", [] (NoteList& l) { l[1].pitchShift = 2.0; }, at (0.9));
-    step ("shift other note", [] (NoteList& l) { l[2].pitchShift = -3.0; }, at (0.9));
+    // A gap squeezed below 60 ms (where it sounds) is no place to stop, so ranges reach the next long gap.
+    step ("shift moved note", [] (NoteList& l) { l[1].pitchShift = 2.0; }, at (1.6));
+    step ("shift other note", [] (NoteList& l) { l[2].pitchShift = -3.0; }, at (1.6));
     step ("stretch", [&] (NoteList& l) { NoteOps::resizeTime (l, id (0), true, at (0.7), f.n, at (0.03)); }, f.n);
     step ("mute stretched", [] (NoteList& l) { l[0].muted = true; }, at (0.9));
     step ("reset", [&] (NoteList& l) { l = f.a.notes; }, f.n);
@@ -310,4 +311,39 @@ TEST ("timing render: moving a note away from a close neighbour leaves silence, 
         const double step = maxStep (y, end1 - 0.05, newStart + 0.05), sourceStep = maxStep (x, 0.1, 1.1);
         CHECK_MSG (step < 1.5 * sourceStep, "gap %.2f: step %.3f vs source %.3f", gap, step, sourceStep);
     }
+}
+
+// QA (Sprint 3) D2, D3: no note shorter than the minimum where it sounds; damaged timing is dropped.
+TEST ("timing: a squeezed note too short to halve is not split; moves never reverse; bad timing is dropped")
+{
+    PitchTrack track;
+    track.frames.assign (2000, PitchFrame { 200.0, 1.0f, 0.1f });
+    const int64_t minLength = (int64_t) (0.02 * track.sampleRate);
+    NoteList l (1);
+    l[0].id = 1; l[0].start = 22050; l[0].end = 110250;          // 2 s
+    l[0].outStart = 22050; l[0].outEnd = 22050 + minLength;      // squeezed to 20 ms
+    CHECK (! NoteOps::split (l, track, 1, 22050 + 4410));
+    l[0].outEnd = 22050 + 4 * minLength;
+    CHECK (NoteOps::split (l, track, 1, 66150));                 // the middle: 40 ms each
+    for (const auto& n : l)
+        CHECK (n.outputEnd() - n.outputStart() >= minLength);
+
+    // A layout already below the limits (from older data): a move never goes the other way.
+    NoteList m (2);
+    m[0].id = 1; m[0].start = 1000; m[0].end = 2000; m[0].outStart = 1990; m[0].outEnd = 2000; // 10 samples, touching
+    m[1].id = 2; m[1].start = 2000; m[1].end = 3000;
+    CHECK (NoteOps::moveTime (m, { 2 }, -10, 5000, 100) == 0);
+    CHECK (m[1].outputStart() == 2000);
+
+    NoteList bad (2);
+    bad[0].id = 1; bad[0].start = 1000; bad[0].end = 2000; bad[0].outStart = 2500; bad[0].outEnd = 3500;
+    bad[1].id = 2; bad[1].start = 3000; bad[1].end = 4000;       // overlapped by the moved note
+    CHECK (! NoteOps::validateTiming (bad, 10000));
+    CHECK (! bad[0].isRetimed() && ! bad[1].isRetimed());
+    NoteList past (1);
+    past[0].start = 1000; past[0].end = 2000; past[0].outStart = 9000; past[0].outEnd = 11000;
+    CHECK (! NoteOps::validateTiming (past, 10000) && ! past[0].isRetimed());
+    NoteList good (1);
+    good[0].start = 1000; good[0].end = 2000; good[0].outStart = 1500; good[0].outEnd = 2600;
+    CHECK (NoteOps::validateTiming (good, 10000) && good[0].isRetimed());
 }

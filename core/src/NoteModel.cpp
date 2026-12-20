@@ -182,6 +182,8 @@ namespace NoteOps
         {
             const auto cut = it->outputStart() + (int64_t) std::llround ((double) (position - it->start)
                                  * (double) (it->outputEnd() - it->outputStart()) / (double) (it->end - it->start));
+            if (cut - it->outputStart() < minLength || it->outputEnd() - cut < minLength)
+                return false; // a squeezed note: one half would be too short where it sounds
             left.outEnd = right.outStart = cut;
         }
         right.id = nextId (notes);
@@ -254,8 +256,10 @@ namespace NoteOps
         }
         if (! any || lo > hi)
             return 0;
-        delta = std::clamp (delta, lo, hi);
-        if (delta == 0)
+        // Limited, and never the opposite way to the request (a layout already below the limits).
+        const bool later = delta > 0;
+        delta = later ? std::min (delta, hi) : std::max (delta, lo);
+        if (delta == 0 || (delta > 0) != later || delta < lo || delta > hi)
             return 0;
 
         const NoteList before = notes;
@@ -312,6 +316,22 @@ namespace NoteOps
             n.outStart = position;
         }
         return true;
+    }
+
+    bool validateTiming (NoteList& notes, int64_t length)
+    {
+        int64_t previousEnd = 0;
+        bool valid = true;
+        for (const auto& n : notes)
+        {
+            if (n.outputStart() < previousEnd || n.outputEnd() <= n.outputStart() || n.outputEnd() > length)
+                valid = false;
+            previousEnd = std::max (previousEnd, n.outputEnd());
+        }
+        if (! valid && std::any_of (notes.begin(), notes.end(), [] (const Note& n) { return n.isRetimed(); }))
+            for (auto& n : notes)
+                n.outStart = n.outEnd = Note::unmoved;
+        return valid;
     }
 
     double centreCorrectionShift (const Note& note, double strength, const Scale& scale)

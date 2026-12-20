@@ -394,10 +394,35 @@ SampleRange renderChanges (const float* x, int64_t n, const PitchTrack& track, c
         }
         return i;
     };
-    const int64_t a = unvoicedRun (std::clamp<int64_t> (first, 0, numFrames - 1), -1);
-    const int64_t b = unvoicedRun (std::clamp<int64_t> (last, 0, numFrames - 1), 1);
-    auto toOutput = [&] (int64_t s) { return std::clamp<int64_t> ((int64_t) std::llround (map.outputAt ((double) s)), 0, n); };
-    const SampleRange range { a <= 0 ? 0 : toOutput (a * track.hop), b >= numFrames ? n : toOutput (b * track.hop) };
+    SampleRange range;
+    if (map.isIdentity())
+    {
+        const int64_t a = unvoicedRun (std::clamp<int64_t> (first, 0, numFrames - 1), -1);
+        const int64_t b = unvoicedRun (std::clamp<int64_t> (last, 0, numFrames - 1), 1);
+        range = { a <= 0 ? 0 : std::clamp<int64_t> (a * track.hop, 0, n), b >= numFrames ? n : std::clamp<int64_t> (b * track.hop, 0, n) };
+    }
+    else
+    {
+        // Under a time map a gap can be squeezed to nothing or widened with silence, so the gap
+        // must be long enough where it sounds (output time), and the range ends in its middle there.
+        const double need = 0.06 * track.sampleRate;
+        auto edge = [&] (int64_t i, int64_t direction) -> int64_t
+        {
+            int64_t runStart = -1;
+            for (; i >= 0 && i < numFrames; i += direction)
+            {
+                if (track.isVoiced ((size_t) i)) { runStart = -1; continue; }
+                if (runStart < 0)
+                    runStart = i;
+                const double p = map.outputAt ((double) track.frameToSample ((size_t) runStart));
+                const double q = map.outputAt ((double) track.frameToSample ((size_t) i));
+                if (std::abs (q - p) >= need)
+                    return std::clamp<int64_t> ((int64_t) std::llround ((p + q) / 2.0), 0, n);
+            }
+            return direction < 0 ? 0 : n;
+        };
+        range = { edge (std::clamp<int64_t> (first, 0, numFrames - 1), -1), edge (std::clamp<int64_t> (last, 0, numFrames - 1), 1) };
+    }
     renderRange (x, n, track, marks, after, offsets, range.start, range.end, audio);
     return range;
 }

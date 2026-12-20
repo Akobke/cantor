@@ -304,7 +304,10 @@ void TakeEngine::run()
                 const double notesRate = job.loadNotesRate > 0.0 ? job.loadNotesRate : rate;
                 const double ratio = rate / notesRate;
                 if (job.loadNotes)
+                {
                     job.loadNotes = scaleNotes (std::move (*job.loadNotes), ratio);
+                    cantor::NoteOps::validateTiming (*job.loadNotes, (int64_t) audio.size());
+                }
 
                 auto file = job.loadPersist ? takesFolder().getChildFile (juce::Uuid().toString() + ".wav") : *job.loadFile;
                 setSource (std::move (audio), rate, (int64_t) std::llround ((double) job.loadTimelineStart * ratio), file,
