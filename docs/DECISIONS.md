@@ -52,9 +52,12 @@ unvoiced gaps (≥ 60 ms), where pitch-synchronous grains have no history to car
 A note keeps where it was sung (`start`/`end`, source samples) and gains where it sounds
 (`outStart`/`outEnd`, unset = unmoved). The time map is anchored at every note boundary and at
 both ends of the take, so the take keeps its length. Inside a note time stretches evenly. The
-gaps between notes (breaths, consonants, silence) absorb moves: a gap can shrink to nothing,
-and a note can't pass its neighbour. A neighbour that touches the moved note stretches on that
-side. Every note keeps ≥ 20 ms.
+gaps between notes (breaths, consonants, silence) absorb moves. Neighbours are pushed, never
+pulled: moving or stretching into a neighbour squeezes it; moving away opens a gap and leaves it
+alone. A gap that shrinks is squeezed; a gap that grows is not stretched (that held the end of
+the earlier word, user report): its first half plays after the earlier note and its second half
+before the later one, at normal speed, with silence (5 ms fades) in between. Every note keeps
+≥ 20 ms.
 Rendering stays TD-PSOLA. Grains are placed in output time and read from the mapped source
 time, so voiced audio keeps its pitch period (no pitch change from stretching) and unvoiced
 audio is copied in 5 ms grains. A stretched voiced stretch is re-synthesised; a moved but

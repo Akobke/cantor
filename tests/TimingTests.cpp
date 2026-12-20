@@ -98,13 +98,18 @@ TEST ("timing: time map follows note boundaries and is identity when nothing mov
     CHECK (map.sourceAt (350) == 300 && map.sourceAt (550) == 400);
     CHECK (map.sourceAt (450) == 350);                       // inside: evenly stretched
     CHECK (map.stretchAt (350) == 2.0);
-    CHECK (map.sourceAt (275) == 250);                       // gap 200-300 -> 200-350
-    CHECK (std::abs (map.sourceAt (775) - 700) < 1e-9);      // tail 400-1000 -> 550-1000
-    for (double u : { 0.0, 120.0, 260.0, 351.0, 549.0, 600.0, 999.0 })
+    // Gap 200-300 widened to 200-350: its first half follows note 1 at normal speed, its second
+    // half leads into note 2, silence in between.
+    CHECK (map.sourceAt (240) == 240 && map.sourceAt (330) == 280);
+    CHECK (map.silentRanges() == (std::vector<std::pair<double, double>> { { 250.0, 300.0 } }));
+    CHECK (std::abs (map.sourceAt (775) - 700) < 1e-9);      // tail 400-1000 squeezed into 550-1000
+    for (double u : { 0.0, 120.0, 240.0, 330.0, 351.0, 549.0, 600.0, 999.0 })
         CHECK_MSG (std::abs (map.outputAt (map.sourceAt (u)) - u) < 1e-9, "round trip at %.0f", u);
+    CHECK (TimeMap (notes, 1000).silentRanges().size() == 1);
+    CHECK (TimeMap (NoteList (notes.begin(), notes.begin() + 1), 1000).silentRanges().empty());
 }
 
-TEST ("timing: move limits, gaps and touching neighbours")
+TEST ("timing: moving pushes neighbours, never pulls them")
 {
     NoteList notes (3);
     for (int i = 0; i < 3; ++i)
@@ -115,25 +120,32 @@ TEST ("timing: move limits, gaps and touching neighbours")
     }
     const int64_t length = 5000, minLength = 100;
 
-    // Gap closes, but the move stops there.
+    // Later: the gap behind opens, note 3 is pushed (squeezed from its start).
     auto l = notes;
-    CHECK (NoteOps::moveTime (l, { 2 }, 500, length, minLength) == 200);
-    CHECK (l[1].outputStart() == 2200 && l[1].outputEnd() == 3000);
+    CHECK (NoteOps::moveTime (l, { 2 }, 500, length, minLength) == 500);
+    CHECK (l[1].outputStart() == 2500 && l[1].outputEnd() == 3300);
     CHECK (l[1].start == 2000 && l[1].end == 2800);          // still reads the audio it was sung at
-    CHECK (! l[0].isRetimed() && ! l[2].isRetimed());
-
-    // Now touching note 3: moving further compresses it down to the minimum length.
-    CHECK (NoteOps::moveTime (l, { 2 }, 10000, length, minLength) == 700);
+    CHECK (! l[0].isRetimed());
+    CHECK (l[2].outputStart() == 3300 && l[2].outputEnd() == 3800);
+    // Further: note 3 down to its minimum, no more.
+    CHECK (NoteOps::moveTime (l, { 2 }, 10000, length, minLength) == 400);
     CHECK (l[2].outputStart() == 3700 && l[2].outputEnd() == 3800);
-    // Moving back stretches note 3 again (it stays attached).
+    // Back: note 3 is not pulled along.
     CHECK (NoteOps::moveTime (l, { 2 }, -300, length, minLength) == -300);
-    CHECK (l[2].outputStart() == 3400 && l[1].outputEnd() == 3400);
+    CHECK (l[1].outputEnd() == 3400 && l[2].outputStart() == 3700);
+
+    // Earlier into note 1: its end is squeezed; note 3 stays.
+    l = notes;
+    CHECK (NoteOps::moveTime (l, { 2 }, -500, length, minLength) == -500);
+    CHECK (l[0].outputStart() == 1000 && l[0].outputEnd() == 1500 && ! l[2].isRetimed());
+    CHECK (NoteOps::moveTime (l, { 2 }, -5000, length, minLength) == -400);
+    CHECK (l[0].outputEnd() == 1100);
 
     // Selected neighbours move together; the take's ends are limits.
     l = notes;
     CHECK (NoteOps::moveTime (l, { 1, 2 }, -5000, length, minLength) == -1000);
     CHECK (l[0].outputStart() == 0 && l[1].outputStart() == 1000);
-    CHECK (l[2].outputStart() == 3000 && ! l[2].isRetimed());
+    CHECK (! l[2].isRetimed());
     CHECK (NoteOps::moveTime (l, { 3 }, 5000, length, minLength) == 1200);
     CHECK (l[2].outputEnd() == length);
 
@@ -261,4 +273,41 @@ TEST ("timing render: incremental update equals full render across timing edits"
     step ("mute stretched", [] (NoteList& l) { l[0].muted = true; }, at (0.9));
     step ("reset", [&] (NoteList& l) { l = f.a.notes; }, f.n);
     CHECK_MSG (signals::snrDb (f.x, audio) > 60.0, "undoing everything gives %.1f dB", signals::snrDb (f.x, audio));
+}
+
+// User report (Sprint 3): moving close words apart made the first one keep sounding.
+TEST ("timing render: moving a note away from a close neighbour leaves silence, not a held note")
+{
+    for (const double gap : { 0.0, 0.03 })
+    {
+        // 160 Hz 0.1-0.6 s, then 200 Hz from 0.6 + gap to 1.1 s.
+        auto x = signals::voice (sr, 1.6, [gap] (double t)
+        {
+            if (t >= 0.1 && t < 0.6) return 160.0;
+            if (t >= 0.6 + gap && t < 1.1) return 200.0;
+            return 0.0;
+        });
+        const auto hiss = signals::noise (sr, 1.6, 0.002f, 9);
+        for (size_t i = 0; i < x.size(); ++i)
+            x[i] += hiss[i];
+        const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+        CHECK_MSG (a.notes.size() == 2, "gap %.2f: %zu notes", gap, a.notes.size());
+        if (a.notes.size() != 2)
+            continue;
+        auto notes = a.notes;
+        const double end1 = (double) notes[0].end / sr;
+        CHECK (NoteOps::moveTime (notes, { notes[1].id }, at (0.2), (int64_t) x.size(), at (0.02)) == at (0.2));
+        CHECK (! notes[0].isRetimed());
+        const auto y = render (x.data(), (int64_t) x.size(), a.track, a.marks, notes);
+
+        const double newStart = (double) notes[1].outputStart() / sr;
+        const double held = rms (y, end1 + 0.03, newStart - 0.03), sung = rms (y, 0.2, 0.5);
+        CHECK_MSG (held < 0.02 * sung, "gap %.2f: %.1f dB left between the notes", gap, 20 * std::log10 (held / sung));
+        const double first = signals::snrDb (slice (x, 0.0, end1 - 0.01), slice (y, 0.0, end1 - 0.01));
+        CHECK_MSG (first >= 60.0, "gap %.2f: first note changed (%.1f dB)", gap, first);
+        const auto [hz, voiced] = pitchOver (y, newStart + 0.05, newStart + 0.4);
+        CHECK_MSG (std::abs (cents (hz, 200.0)) < 10.0 && voiced > 0.9, "gap %.2f: moved note %.1f Hz", gap, hz);
+        const double step = maxStep (y, end1 - 0.05, newStart + 0.05), sourceStep = maxStep (x, 0.1, 1.1);
+        CHECK_MSG (step < 1.5 * sourceStep, "gap %.2f: step %.3f vs source %.3f", gap, step, sourceStep);
+    }
 }

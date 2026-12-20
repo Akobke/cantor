@@ -46,8 +46,10 @@ struct Note
 using NoteList = std::vector<Note>;
 
 /** Piecewise-linear map between output time (where notes sound) and source time (where they
-    were sung), anchored at every note boundary and at both ends of the take. Between notes the
-    gaps stretch or shrink; inside a note time stretches evenly (DECISIONS D-010). */
+    were sung), anchored at every note boundary and at both ends of the take. Inside a note time
+    stretches evenly. A gap that got shorter is squeezed; a gap that got longer plays its first
+    half after the earlier note and its second half before the later one, at normal speed, with
+    silence in between (DECISIONS D-010). */
 class TimeMap
 {
 public:
@@ -59,6 +61,8 @@ public:
     double outputAt (double sourceTime) const;
     /** Output samples per source sample around `sourceTime` (1 = not stretched). */
     double stretchAt (double sourceTime) const;
+    /** Output ranges [begin, end) filled with silence (widened gaps). */
+    std::vector<std::pair<double, double>> silentRanges() const;
 
 private:
     struct Anchor { double out, src; };
@@ -98,13 +102,13 @@ namespace NoteOps
         absorbing any note in between so notes never overlap. The merged note keeps the target pitch of the longest input. */
     bool merge (NoteList& notes, const PitchTrack& track, const std::vector<uint32_t>& ids);
 
-    /** Moves the given notes by `delta` output samples. An unselected note that touches a moved
-        note stretches on that side; gaps shrink down to nothing. `delta` is limited so every note
-        keeps `minLength` and stays inside [0, length). Returns the delta applied. */
+    /** Moves the given notes by `delta` output samples. A neighbour they run into is squeezed;
+        moving away opens a gap. `delta` is limited so every note keeps `minLength` and stays
+        inside [0, length). Returns the delta applied. */
     int64_t moveTime (NoteList& notes, const std::vector<uint32_t>& ids, int64_t delta, int64_t length, int64_t minLength);
 
     /** Moves one edge of a note to `position` (output samples), stretching or compressing it. A
-        touching neighbour on that side follows. Returns false when nothing changed. */
+        neighbour it runs into is squeezed. Returns false when nothing changed. */
     bool resizeTime (NoteList& notes, uint32_t id, bool endEdge, int64_t position, int64_t length, int64_t minLength);
 
     /** Shift so the note's centre lands on the nearest pitch of `scale`, scaled by strength 0..1. */

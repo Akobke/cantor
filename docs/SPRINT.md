@@ -23,6 +23,10 @@ listened to and accepted; then timing edits. Branch `sprint-3`.
 BL-100 by ear: no clicks at the three spots (sample steps no larger than the original's). User hears
 "fuzz" at −7 st → BL-108.
 
+Timing by ear (user, "wasting my time" vocal): move earlier, stretch 1.5x, squeeze 0.7x sent.
+User: moving close words apart left the first word sounding → neighbours no longer pulled,
+widened gaps filled with silence (D-010); regression test added. Re-listened: **sounds right**.
+
 Tooling note: Live ignores background clicks in its browser and save dialog; the user placed the
 clip and saved the set.
 

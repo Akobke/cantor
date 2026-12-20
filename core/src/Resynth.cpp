@@ -295,8 +295,18 @@ void renderRange (const float* x, int64_t n, const PitchTrack& track, const Pitc
         }
     }
 
-    // Muted notes.
+    // Muted notes and widened gaps.
     const auto fade = std::max<int64_t> (1, (int64_t) (muteFadeSeconds * track.sampleRate));
+    for (const auto& [begin, end] : map.silentRanges())
+    {
+        const auto start = (int64_t) std::llround (begin), stop = (int64_t) std::llround (end);
+        for (int64_t s = std::max (from, start - fade); s < std::min (to, stop + fade); ++s)
+        {
+            const double in = std::clamp ((double) (s - (start - fade)) / fade, 0.0, 1.0);
+            const double outFade = std::clamp ((double) (stop + fade - s) / fade, 0.0, 1.0);
+            out[(size_t) s] *= (float) (1.0 - std::min (in, outFade));
+        }
+    }
     for (const auto& note : notes)
     {
         if (! note.muted)

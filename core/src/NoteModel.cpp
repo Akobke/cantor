@@ -72,16 +72,39 @@ void Note::scaleTimes (double ratio)
 TimeMap::TimeMap (const NoteList& notes, int64_t length)
 {
     anchors.push_back ({ 0.0, 0.0 });
+    auto add = [this] (Anchor a)
+    {
+        if (a.out >= anchors.back().out && a.src >= anchors.back().src) // editing keeps them in order
+            anchors.push_back (a);
+    };
+    auto gapTo = [&] (Anchor b)
+    {
+        const auto a = anchors.back();
+        const double sourceGap = b.src - a.src;
+        if (b.out - a.out > sourceGap && sourceGap >= 0.0)
+        {
+            const double half = std::floor (sourceGap / 2.0);
+            add ({ a.out + half, a.src + half });                       // tail of the earlier note
+            add ({ b.out - (sourceGap - half), b.src - (sourceGap - half) }); // silence up to here
+        }
+        add (b);
+    };
     for (const auto& n : notes)
     {
         identity = identity && ! n.isRetimed();
-        for (const Anchor a : { Anchor { (double) n.outputStart(), (double) n.start }, Anchor { (double) n.outputEnd(), (double) n.end } })
-            if (a.out >= anchors.back().out && a.src >= anchors.back().src) // editing keeps them in order
-                anchors.push_back (a);
+        gapTo ({ (double) n.outputStart(), (double) n.start });
+        add ({ (double) n.outputEnd(), (double) n.end });
     }
-    const auto n = (double) length;
-    if (n >= anchors.back().out && n >= anchors.back().src)
-        anchors.push_back ({ n, n });
+    gapTo ({ (double) length, (double) length });
+}
+
+std::vector<std::pair<double, double>> TimeMap::silentRanges() const
+{
+    std::vector<std::pair<double, double>> ranges;
+    for (size_t i = 1; i < anchors.size(); ++i)
+        if (anchors[i].src == anchors[i - 1].src && anchors[i].out > anchors[i - 1].out)
+            ranges.push_back ({ anchors[i - 1].out, anchors[i].out });
+    return ranges;
 }
 
 double TimeMap::sourceAt (double u) const
@@ -207,6 +230,8 @@ namespace NoteOps
         return true;
     }
 
+    // Neighbours are pushed, never pulled (D-010): a note moved or stretched into a neighbour
+    // squeezes it (down to minLength); moving away opens a gap and leaves the neighbour as it is.
     int64_t moveTime (NoteList& notes, const std::vector<uint32_t>& ids, int64_t delta, int64_t length, int64_t minLength)
     {
         auto chosen = [&] (const Note& n) { return std::find (ids.begin(), ids.end(), n.id) != ids.end(); };
@@ -218,24 +243,14 @@ namespace NoteOps
                 continue;
             any = true;
             const auto& n = notes[i];
-            if (i == 0 || ! chosen (notes[i - 1]))
-            {
-                if (i == 0)
-                    lo = std::max (lo, -n.outputStart());
-                else if (const auto& p = notes[i - 1]; p.outputEnd() == n.outputStart())
-                    lo = std::max (lo, p.outputStart() + minLength - p.outputEnd());
-                else
-                    lo = std::max (lo, p.outputEnd() - n.outputStart());
-            }
-            if (i + 1 == notes.size() || ! chosen (notes[i + 1]))
-            {
-                if (i + 1 == notes.size())
-                    hi = std::min (hi, length - n.outputEnd());
-                else if (const auto& q = notes[i + 1]; q.outputStart() == n.outputEnd())
-                    hi = std::min (hi, q.outputEnd() - minLength - q.outputStart());
-                else
-                    hi = std::min (hi, q.outputStart() - n.outputEnd());
-            }
+            if (i == 0)
+                lo = std::max (lo, -n.outputStart());
+            else if (! chosen (notes[i - 1]))
+                lo = std::max (lo, notes[i - 1].outputStart() + minLength - n.outputStart());
+            if (i + 1 == notes.size())
+                hi = std::min (hi, length - n.outputEnd());
+            else if (! chosen (notes[i + 1]))
+                hi = std::min (hi, notes[i + 1].outputEnd() - minLength - n.outputEnd());
         }
         if (! any || lo > hi)
             return 0;
@@ -254,10 +269,13 @@ namespace NoteOps
                 n.outEnd = b.outputEnd() + delta;
                 continue;
             }
-            if (i > 0 && chosen (before[i - 1]) && before[i - 1].outputEnd() == b.outputStart())
-                n.outStart = b.outputStart() + delta, n.outEnd = b.outputEnd();
-            if (i + 1 < notes.size() && chosen (before[i + 1]) && before[i + 1].outputStart() == b.outputEnd())
-                n.outEnd = b.outputEnd() + delta, n.outStart = n.outStart == Note::unmoved ? b.outputStart() : n.outStart;
+            int64_t start = b.outputStart(), end = b.outputEnd();
+            if (i > 0 && chosen (before[i - 1]))
+                start = std::max (start, before[i - 1].outputEnd() + delta);
+            if (i + 1 < notes.size() && chosen (before[i + 1]))
+                end = std::min (end, before[i + 1].outputStart() + delta);
+            if (start != b.outputStart() || end != b.outputEnd())
+                n.outStart = start, n.outEnd = end;
         }
         return delta;
     }
@@ -271,31 +289,25 @@ namespace NoteOps
         auto& n = *it;
         if (endEdge)
         {
-            int64_t hi = length;
             Note* next = i + 1 < notes.size() ? &notes[i + 1] : nullptr;
-            const bool touching = next != nullptr && next->outputStart() == n.outputEnd();
-            if (next != nullptr)
-                hi = touching ? next->outputEnd() - minLength : next->outputStart();
+            const int64_t hi = next != nullptr ? next->outputEnd() - minLength : length;
             position = std::clamp (position, n.outputStart() + minLength, std::max (n.outputStart() + minLength, hi));
             if (position == n.outputEnd())
                 return false;
-            if (touching)
-                next->outStart = position, next->outEnd = next->outputEnd();
+            if (next != nullptr && position > next->outputStart())
+                next->outEnd = next->outputEnd(), next->outStart = position;
             n.outStart = n.outputStart();
             n.outEnd = position;
         }
         else
         {
-            int64_t lo = 0;
             Note* prev = i > 0 ? &notes[i - 1] : nullptr;
-            const bool touching = prev != nullptr && prev->outputEnd() == n.outputStart();
-            if (prev != nullptr)
-                lo = touching ? prev->outputStart() + minLength : prev->outputEnd();
+            const int64_t lo = prev != nullptr ? prev->outputStart() + minLength : 0;
             position = std::clamp (position, std::min (lo, n.outputEnd() - minLength), n.outputEnd() - minLength);
             if (position == n.outputStart())
                 return false;
-            if (touching)
-                prev->outEnd = position, prev->outStart = prev->outputStart();
+            if (prev != nullptr && position < prev->outputEnd())
+                prev->outStart = prev->outputStart(), prev->outEnd = position;
             n.outEnd = n.outputEnd();
             n.outStart = position;
         }
