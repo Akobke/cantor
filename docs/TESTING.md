@@ -53,3 +53,5 @@ Hosts: Ableton Live 12 (installed, no ARA), later Reaper, Logic (AU/ARA), Studio
 4. Save, close, reopen project → notes and edits restored, audio identical.
 5. Change buffer size during playback → no clicks/dropouts.
 6. Loop/jump during transfer → take ends cleanly (documented limitation).
+
+Timing (Sprint 3): `cantor_tests` (TimingTests.cpp) and QA's `qa_timing` (core + plugin + UI, ~12 s). Real-vocal timing checks run only with `CANTOR_QA_VOCALS="a.wav;b.wav"` and write no files.

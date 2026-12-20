@@ -59,8 +59,8 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 ## E6 Timing
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-060 | TimeMap in resynth (stretch/compress per note) | P1 | L | in QA | 041 |
-| BL-061 | Note move in time with neighbour stretching | P1 | L | in QA | 060 |
+| BL-060 | TimeMap in resynth (stretch/compress per note) | P1 | L | done | 041 |
+| BL-061 | Note move in time with neighbour stretching | P1 | L | done | 060 |
 | BL-062 | Quantise to grid with strength, host tempo | P1 | M | todo | 061 |
 
 ## E7 Audio engine

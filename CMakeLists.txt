@@ -148,3 +148,26 @@ add_executable(qa_sprint2 tests/TestMain.cpp tests/qa_sprint2.cpp)
 target_link_libraries(qa_sprint2 PRIVATE cantor_core)
 target_include_directories(qa_sprint2 PRIVATE tests)
 add_test(NAME qa_sprint2 COMMAND qa_sprint2)
+
+# QA, Sprint 3 timing edits: core and plugin tests in one console app (plugin sources compiled in).
+juce_add_console_app(qa_timing PRODUCT_NAME "qa_timing")
+juce_generate_juce_header(qa_timing)
+target_sources(qa_timing PRIVATE
+    tests/qa_timing.cpp
+    plugin/Source/PluginProcessor.cpp
+    plugin/Source/PluginEditor.cpp
+    plugin/Source/TakeEngine.cpp
+    plugin/Source/NoteEditor.cpp)
+target_include_directories(qa_timing PRIVATE tests plugin/Source)
+target_compile_definitions(qa_timing PRIVATE
+    ${CANTOR_JUCE_DEFINITIONS}
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    JucePlugin_Name="Cantor")
+target_link_libraries(qa_timing PRIVATE
+    cantor_core
+    juce::juce_audio_utils
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+add_test(NAME qa_timing COMMAND qa_timing)
+set_tests_properties(qa_timing PROPERTIES TIMEOUT 600)
