@@ -856,7 +856,15 @@ static void twoQuickRateChanges (std::initializer_list<int> gaps)
             pump (60);
             settle (p, rate);
             const double ratio = rate / 44100.0;
-            CHECK_MSG (p.getTake()->sampleRate == rate, "gap %d back %d: ended at %.0f Hz", gap, back, p.getTake()->sampleRate);
+            if (p.getTake()->sampleRate != rate)
+            {
+                // Diagnose a slow machine versus a lost conversion: how long until it arrives?
+                const auto status = p.getStatus();
+                const auto t0 = juce::Time::getMillisecondCounter();
+                while (p.getTake()->sampleRate != rate && juce::Time::getMillisecondCounter() - t0 < 30000) pump (20);
+                CHECK_MSG (false, "gap %d back %d: at %.0f Hz after settling (status '%s'); %s after %u ms more", gap, back, p.getTake()->sampleRate == rate ? 0.0 : p.getTake()->sampleRate,
+                           status.toRawUTF8(), p.getTake()->sampleRate == rate ? "converted" : "still not converted", juce::Time::getMillisecondCounter() - t0);
+            }
             CHECK_MSG (heardMatchesShown (p, head), "gap %d back %d: playback differs", gap, back);
             const double err = noteError (p.getNotes(), original, ratio);
             CHECK_MSG (err >= 0.0 && err <= 2.0 && p.getNotes()[0].pitchShift == 3.0, "gap %d back %d: note error %.1f", gap, back, err);
