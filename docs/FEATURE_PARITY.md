@@ -128,9 +128,9 @@ Last review: Sprint 3 (2026-12-20).
 |---|---|---|---|---|---|---|
 | Vocal-to-MIDI from analysed audio | Audio-to-MIDI export | Verified | MidiTests, qa_plugin_integration | Single tempo; one channel | Sprint 4 BL-340 | Sprint 4 |
 | MIDI drag-and-drop to DAW | Drag MIDI | QA Testing | manual (Live) | Drag not automatable | Sprint 4 BL-341 | pending |
-| Pitch bend, velocity, expression data | — | Verified; bend range 2/12/24 st QA Testing | MidiTests, qa_plugin_integration | No CC expression yet | Sprint 4 BL-340, Sprint 5 BL-353 | Sprint 4 |
+| Pitch bend, velocity, expression data | — | Verified (incl. bend range 2/12/24 st) | MidiTests, qa_plugin_integration | No CC expression yet | Sprint 4 BL-340, Sprint 5 BL-353 | Sprint 4 |
 | Faithful / Musical / Creative modes | — | Verified (Faithful, Musical) | MidiTests | Creative not started; grid fixed at 1/16 | Sprint 4 BL-342, M10 BL-351 | Sprint 4 |
-| Live mic capture, low latency, live display | — (differentiator) | QA Testing | LivePitchTests, EditorUiTests | Through Transfer (the track input); live notes provisional, final notes from the offline analysis; no MIDI out while singing | Sprint 5 BL-344 | pending |
+| Live mic capture, low latency, live display | — (differentiator) | Verified | LivePitchTests, EditorUiTests, qa_live | Through Transfer (the track input); live notes provisional, final notes from the offline analysis; no MIDI out while singing | Sprint 5 BL-344 | Sprint 5 |
 | Sensitivity, monitoring, record/playback, takes | — | Not Started | — | — | M7 BL-345 | — |
 | Onset/offset, legato/staccato, vibrato, bends, slides, confidence | — | Implemented (offline analysis) | AnalysisTests | Not streaming | M7 BL-346 | — |
 | MIDI preview and instrument audition | — | Verified (built-in synth) | MidiTests, qa_plugin_integration | Simple synth only; no MIDI out to an instrument | Sprint 4 BL-343 | Sprint 4 |

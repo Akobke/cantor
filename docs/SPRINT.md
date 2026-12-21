@@ -208,3 +208,5 @@ is reset when Transfer is armed (no flash of the previous recording's line); pit
 live note is drawn faint (breath / speech noise the analysis will drop; corpus "live-only voiced"
 was 79 % on speech, 99 % on a breath swell); disarming without playing restores the previous status;
 re-arming right after a stop no longer cuts the new recording short. Backlogged: BL-354, BL-355.
+QA re-verify of 51ed3e6: accept; all four fixes confirmed, ctest 25/25. **BL-344 and BL-353 done.**
+Cosmetic speech octave jumps → BL-356. User check in Live pending (live view, bend range).

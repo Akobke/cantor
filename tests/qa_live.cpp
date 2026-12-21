@@ -444,7 +444,7 @@ TEST ("capture: no audio-thread allocation while recording with the live tracker
     p.releaseResources();
 }
 
-static void reArm (int gapMs, int reps)
+static void reArm (int gapMs, int reps, bool checkA = true)
 {
     const double sr = 44100.0;
     const auto a = voiceOf (sr, 1.5, [] (double t) { return t < 0.1 || t > 1.4 ? 0.0 : hzOf (60); });
@@ -480,7 +480,7 @@ static void reArm (int gapMs, int reps)
             merged += bad;
             for (int i = 0; i < 25; ++i) pump (20);
             const auto takes1 = TakeEngine::takesFolder().getNumberOfChildFiles (juce::File::findFiles, "*.wav");
-            if (takes1 < takes0 + 2) { std::printf ("    rep %d: %d take files before A, %d after B: recording A not saved\n", rep, takes0, takes1); ++lostB; }
+            if (checkA && takes1 < takes0 + 2) { std::printf ("    rep %d: %d take files before A, %d after B: recording A not saved\n", rep, takes0, takes1); ++lostB; }
         }
         p.releaseResources();
     }
@@ -493,7 +493,12 @@ TEST ("capture: stop and re-arm after a timer tick - two takes, no merge, live v
     reArm (150, 3);
 }
 
-TEST ("defect: re-arm within one timer tick of a stop - recording A is lost and B is cut short at the next tick (pre-existing, also on cf5bb94)")
+TEST ("fixed (QA S5): re-arm within one timer tick of a stop - the new recording B stays whole")
+{
+    reArm (0, 4, false);
+}
+
+TEST ("defect: re-arm within one timer tick of a stop - recording A is lost (BL-354, pre-existing, also on cf5bb94)")
 {
     reArm (0, 4);
 }
@@ -711,6 +716,8 @@ TEST ("capture: nothing recorded / silence - the live view goes back; editing bl
         std::printf ("    %s: live view back after %.0f ms; shown take %s; status '%s'\n", kind == 0 ? "armed, never played" : kind == 1 ? "one block" : "1 s of silence",
                      goneAt, p.getTake() == before ? "unchanged" : "the recording", p.getStatus().toRawUTF8());
         CHECK_MSG (goneAt >= 0 && goneAt < 2500, "live view still shown after %.0f ms", goneAt);
+        if (kind == 0) // QA S5: arm then disarm without playback restores the status from before arming
+            CHECK_MSG (p.getStatus().endsWith (" notes"), "status after arm/disarm is '%s'", p.getStatus().toRawUTF8());
         p.releaseResources();
     }
     // editing is blocked while the live view shows: keys on the roll do nothing to the notes
@@ -867,7 +874,7 @@ TEST ("bend range: export RPN and encoding at 2/12/24, snapping, wide scoop kept
     p.releaseResources();
 }
 
-TEST ("defect: re-arming after a long recording shows the previous recording's live pitch until the worker has analysed it")
+TEST ("fixed (QA S5): re-arming after a long recording never shows the previous recording's live pitch")
 {
     const double sr = 44100.0;
     const auto a = phrase (sr, 90.0, 4);
@@ -903,6 +910,39 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
     TakeEngine::setTakesFolder (scratch().getChildFile ("Takes"));
+    if (argc > 3 && std::strcmp (argv[1], "--snap") == 0)
+    {
+        // qa_live --snap <wav> <out folder>: streams the file through Transfer at 4x and saves the live view (manual visual check)
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (argv[2])));
+        if (! r) return 1;
+        juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        std::vector<float> x ((size_t) b.getNumSamples());
+        for (int c = 0; c < b.getNumChannels(); ++c)
+            for (int k = 0; k < b.getNumSamples(); ++k) x[(size_t) k] += b.getSample (c, k) / (float) b.getNumChannels();
+        const juce::File out (argv[3]);
+        out.createDirectory();
+        Head head;
+        CantorAudioProcessor p;
+        setup (p, head, r->sampleRate);
+        EditorRig rig (p);
+        int shot = 0;
+        const auto every = (int64_t) (r->sampleRate * 4.0) / 512 * 512;
+        record (p, head, x, 0, 512, 4.0, [&] (int64_t at)
+        {
+            if (at == 0 || at % every != 0) return;
+            pump (80);
+            auto img = rig.roll->createComponentSnapshot (rig.roll->getLocalBounds());
+            juce::FileOutputStream os (out.getChildFile (juce::File (argv[2]).getFileNameWithoutExtension().substring (0, 20) + "_" + juce::String (++shot) + ".png"));
+            os.setPosition (0); os.truncate();
+            juce::PNGImageFormat().writeImageToStream (img, os);
+        });
+        p.releaseResources();
+        scratch().deleteRecursively();
+        return 0;
+    }
     if (argc > 2 && std::strcmp (argv[1], "--compare") == 0)
     {
         juce::AudioFormatManager fm;
