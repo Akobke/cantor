@@ -2,6 +2,7 @@
 #include "cantor/FFT.h"
 
 #include <algorithm>
+#include <cmath>
 #include <complex>
 
 namespace cantor
@@ -10,7 +11,7 @@ namespace cantor
 namespace
 {
     // Path search costs, in units of aperiodicity per frame (hop ~5 ms).
-    constexpr double candidateLimit = 0.6;    // dips shallower than this are never a pitch
+    constexpr double candidateLimit = 0.8;    // dips shallower than this are never a pitch
     constexpr size_t maxCandidates = 12;
     constexpr double longPeriodCost = 0.04;   // per octave: multiples of the true period dip almost as deep
     constexpr double jumpCost = 0.6;          // per octave between neighbouring frames
@@ -20,7 +21,7 @@ namespace
 
     /** Cheapest path through each frame's pitch candidates or "unvoiced", so one misleading
         frame cannot cause an octave jump (Viterbi, as in pYIN and Praat). */
-    void choosePath (PitchTrack& track, const std::vector<std::vector<Candidate>>& candidates, double unvoicedCost)
+    void choosePath (PitchTrack& track, const std::vector<std::vector<Candidate>>& candidates, const std::vector<double>& unvoicedCost)
     {
         const size_t n = candidates.size();
         std::vector<std::vector<int>> from (n);
@@ -33,7 +34,7 @@ namespace
             from[t].assign (now.size() + 1, 0);
             for (size_t j = 0; j <= now.size(); ++j)
             {
-                const double local = j == 0 ? (now.empty() ? 0.0 : unvoicedCost) : now[j - 1].cost;
+                const double local = j == 0 ? (now.empty() ? 0.0 : unvoicedCost[t]) : now[j - 1].cost;
                 double best = t == 0 ? 0.0 : 1e30;
                 for (size_t i = 0; i < cost.size(); ++i)
                 {
@@ -62,6 +63,9 @@ namespace
             j = from[t][(size_t) j];
         }
     }
+
+    constexpr double clearAperiodicity = 0.15; // frames this periodic set the take's voice level
+    constexpr size_t minClearFrames = 40;      // ~0.2 s
 
     /** Drops very short voiced runs and applies a 3-point median within each remaining one. */
     void cleanUpTrack (PitchTrack& track, int minVoicedFrames)
@@ -99,6 +103,40 @@ namespace
         for (size_t i = 0; i < n; ++i)
             if (f[i].f0 > 0.0)
                 f[i].f0 = midiToHz (out[i]);
+    }
+
+    /** Per-frame cost of "unvoiced" in the path search: the voicing threshold, higher for loud frames. */
+    std::vector<double> unvoicedCosts (const PitchTrack& track, const std::vector<std::vector<Candidate>>& candidates, const PitchDetector::Params& params)
+    {
+        const size_t n = candidates.size();
+        std::vector<double> cost (n, params.voicingThreshold);
+        if (params.loudVoicingThreshold <= params.voicingThreshold)
+            return cost;
+
+        std::vector<float> clear;
+        for (size_t t = 0; t < n; ++t)
+            if (std::any_of (candidates[t].begin(), candidates[t].end(), [] (const Candidate& c) { return c.aperiodicity < clearAperiodicity; }))
+                clear.push_back (track.frames[t].rms);
+        if (clear.size() < minClearFrames)
+            return cost;
+        const auto p90 = clear.begin() + (ptrdiff_t) (clear.size() * 9 / 10);
+        std::nth_element (clear.begin(), p90, clear.end());
+        const double reference = std::max (1e-9, (double) *p90);
+
+        // A frame is loud only if its neighbours are too: frames that straddle a hard onset see part
+        // of the note in their window, measure loud and rough, and must not start the note early.
+        constexpr double rampDb = 6.0;
+        constexpr size_t reach = 2; // frames on each side, ~10 ms
+        for (size_t t = 0; t < n; ++t)
+        {
+            float level = track.frames[t].rms;
+            for (size_t k = t > reach ? t - reach : 0; k <= t + reach && k < n; ++k)
+                level = std::min (level, track.frames[k].rms);
+            const double db = 20.0 * std::log10 (std::max (1e-9, (double) level) / reference);
+            const double loudness = std::clamp ((db + params.loudWithinDb + rampDb) / rampDb, 0.0, 1.0);
+            cost[t] = params.voicingThreshold + (params.loudVoicingThreshold - params.voicingThreshold) * loudness;
+        }
+        return cost;
     }
 }
 
@@ -206,7 +244,7 @@ PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, dou
         }
     }
 
-    choosePath (track, candidates, params.voicingThreshold);
+    choosePath (track, candidates, unvoicedCosts (track, candidates, params));
     cleanUpTrack (track, std::max (1, (int) std::lround (params.minVoicedSeconds / params.hopSeconds)));
     return track;
 }

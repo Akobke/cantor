@@ -66,3 +66,17 @@ realtime, so a 3-minute take takes < 0.1 s); pitch edits under unchanged timing 
 incremental (D-009).
 Rejected: moving audio as a block with crossfades (clicks at every edge, and no stretch);
 a phase vocoder (smears transients and formants, and the core is pitch-synchronous anyway).
+
+## D-011 Missed words: loud rough voice counts, rough slides join their word
+Fast slides into a word and rough attacks measure as aperiodic, so YIN's single voicing threshold
+(0.3) left them unvoiced, or a short voiced part was rejected as unclear (D-008) — the user heard
+the first half of "dark" and all of "they" go unedited. Breath, which the threshold protects
+against, is quiet. So:
+- The path search's cost of "unvoiced" rises from 0.3 to 0.6 for frames within 10 dB of the take's
+  clear-voice level (90th percentile of frames with aperiodicity < 0.15), ramping back over 6 dB.
+  A frame counts as loud only if its neighbours ±10 ms are too, so frames straddling a hard onset
+  do not start a note early. Pitch candidates are kept up to aperiodicity 0.8 (was 0.6).
+- A note rejected as unclear that directly joins a clear note is added to it instead of dropped.
+Corpus (14 files + 2 user vocals): voice-like audio without a note 17.9 % → 10.9 %; user's vocal
+110 → 10 blocks of 1183; breath-in FX still 1 note. Cost: consonant audio inside notes 21 % → 31 %
+(notes reach a little further into consonants; unvoiced frames there are copied, not shifted).

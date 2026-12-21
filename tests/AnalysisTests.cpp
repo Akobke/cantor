@@ -247,6 +247,32 @@ TEST ("analysis: breath gives no notes, a low soft voice does")
     }
 }
 
+// Missed words: a loud, rough slide into a held note (a fast scoop into a word) measures as aperiodic;
+// it must start the word's note, not be left out of it.
+TEST ("analysis: a rough slide into a word belongs to the word")
+{
+    const double sr = 44100.0;
+    for (double slide : { 0.06, 0.09, 0.12 })
+    for (double hnr : { 100.0, 12.0, 6.0 })
+    {
+        // 0.2 s silence, a slide 230 -> 165 Hz with noise at hnr dB, 0.4 s held at 165 Hz, 0.2 s silence.
+        const double word = slide + 0.4;
+        auto v = signals::voice (sr, word, [=] (double t) { return t < slide ? 230.0 * std::pow (165.0 / 230.0, t / slide) : 165.0; });
+        const auto n = signals::noise (sr, word, 0.5f, 11);
+        const double g = signals::rms (v, 0, v.size()) / signals::rms (n, 0, n.size()) * std::pow (10.0, -hnr / 20.0);
+        std::vector<float> x ((size_t) (sr * (word + 0.4)), 0.0f);
+        const size_t at = (size_t) (0.2 * sr);
+        for (size_t i = 0; i < v.size(); ++i)
+        {
+            const double fade = std::min (1.0, (double) std::min (i, v.size() - i) / (0.005 * sr));
+            x[at + i] = (float) (0.3 * fade * (v[i] + g * (i < slide * sr ? 1.0 : 0.2) * n[i]));
+        }
+        const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+        CHECK_MSG (! a.notes.empty() && a.notes.front().start <= (int64_t) (0.215 * sr) && a.notes.back().end >= (int64_t) ((0.2 + word - 0.05) * sr),
+                   "slide %.2f s, %.0f dB: %zu notes, first starts %.3f s", slide, hnr, a.notes.size(), a.notes.empty() ? 0.0 : a.notes.front().start / sr);
+    }
+}
+
 TEST ("analysis: DC offset in silence gives no notes")
 {
     auto x = signals::noise (44100.0, 1.0, 1e-5f);

@@ -39,7 +39,8 @@ public:
     NoteList segment (const PitchTrack& track) const;
 
     /** Removes notes whose pitch is neither clear nor smooth (breath, whisper, noise) and marks their
-        frames unvoiced, so they are played back untouched. */
+        frames unvoiced, so they are played back untouched. Such a part that directly joins a clear
+        note (a rough slide into or out of a word) is added to that note instead. */
     void rejectUnclear (PitchTrack& track, NoteList& notes) const;
 
 private:

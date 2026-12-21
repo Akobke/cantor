@@ -154,11 +154,38 @@ void NoteSegmenter::rejectUnclear (PitchTrack& track, NoteList& notes) const
             if (*p80 < params.smoothStepCents)
                 return false;
         }
-        for (size_t i = a; i < b; ++i)
-            track.frames[i].f0 = 0.0;
         return true;
     };
-    notes.erase (std::remove_if (notes.begin(), notes.end(), unclear), notes.end());
+
+    std::vector<char> rejected (notes.size());
+    for (size_t i = 0; i < notes.size(); ++i)
+        rejected[i] = unclear (notes[i]);
+
+    NoteList kept;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        if (! rejected[i])
+        {
+            kept.push_back (notes[i]);
+            continue;
+        }
+        // A rough part joined to a clear note is a slide into or out of that word: it joins it.
+        if (i + 1 < notes.size() && ! rejected[i + 1] && notes[i + 1].start == notes[i].end)
+        {
+            notes[i + 1].start = notes[i].start;
+            continue;
+        }
+        if (i > 0 && ! rejected[i - 1] && kept.back().end == notes[i].start)
+        {
+            kept.back().end = notes[i].end;
+            continue;
+        }
+        const auto a = std::max<int64_t> (0, (notes[i].start + track.hop - 1) / track.hop);
+        const auto b = std::min<int64_t> ((int64_t) track.frames.size(), (notes[i].end + track.hop - 1) / track.hop);
+        for (int64_t f = a; f < b; ++f)
+            track.frames[(size_t) f].f0 = 0.0;
+    }
+    notes = std::move (kept);
 }
 
 NoteList NoteSegmenter::segment (const PitchTrack& track) const

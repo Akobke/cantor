@@ -151,3 +151,6 @@ rejected as unclear (D-008). Voicing threshold 0.3 → 0.5: voice-like audio wit
 but consonant audio inside notes 27 % → 37 % and the breath-in FX gets 8 notes instead of 1. The
 clear-pitch thresholds make no difference. Needs a better rule than one threshold; waiting on the
 user's audio with the words that go missing.
+User's vocal (not committed): "dark" lost its scoop, "they" was a 50 ms stub. Fixed by D-011;
+regression test "analysis: a rough slide into a word belongs to the word" (fails on the old code:
+notes start 60–120 ms late). Frame-alignment sweep of the QA melody: stray notes 5/60 → 2/60.
