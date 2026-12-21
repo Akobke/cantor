@@ -367,11 +367,12 @@ void CantorAudioProcessorEditor::resized()
 
     place (transferButton, 80);
     place (loadButton, 64);
-    place (playButton, 56, 14);
+    place (sourceBox, 80, 8); // what the take is: belongs with the ways to get one
+    place (playButton, 56, 8);
     place (undoButton, 52);
-    place (redoButton, 52, 14);
+    place (redoButton, 52, 8);
     place (mergeButton, 58);
-    place (muteButton, 52, 14);
+    place (muteButton, 52, 8);
     place (midiModeBox, 86);
     place (exportMidiButton, 92);
     place (*midiDragHandle, 76);
@@ -379,7 +380,7 @@ void CantorAudioProcessorEditor::resized()
     statusLabel.setBounds (bar);
 
     bar = toolbar.reduced (0, 2);
-    const int sliderWidth = juce::jlimit (80, 160, (bar.getWidth() - 790) / 3);
+    const int sliderWidth = juce::jlimit (50, 160, (bar.getWidth() - 732) / 3);
     place (keyLabel, 32, 0);
     place (keyBox, 58);
     place (scaleBox, 100, 8);
@@ -390,7 +391,6 @@ void CantorAudioProcessorEditor::resized()
     place (driftSlider, sliderWidth, 8);
     place (modulationLabel, 72, 0);
     place (modulationSlider, sliderWidth, 12);
-    place (sourceBox, 86);
     place (instrumentBox, 106);
     place (bendRangeBox, 96, 0);
 
