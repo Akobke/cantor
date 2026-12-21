@@ -7,7 +7,9 @@
 #include "cantor/PitchDetector.h"
 #include "cantor/Resynth.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 
 using namespace cantor;
 
