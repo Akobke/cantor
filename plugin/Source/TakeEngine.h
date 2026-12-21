@@ -168,6 +168,9 @@ private:
     std::atomic<bool> busy { false };
     std::atomic<int> soundSource { 0 };
     bool reanalysing = false; // worker thread: setSource is analysing the shown take again
+    // Worker thread: the source this job analyses with, read when the job is taken (under jobLock). A switch after
+    // that queues a re-analysis, so notes queued for one source never end up on another source's pitch track.
+    cantor::SoundSource jobSource = cantor::SoundSource::voice;
 
     std::shared_ptr<const TakeData> take; // worker only
     uint64_t sourceGeneration = 0;        // worker only: generation of the take being made

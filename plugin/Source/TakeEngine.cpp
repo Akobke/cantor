@@ -254,6 +254,7 @@ void TakeEngine::run()
             std::lock_guard<std::mutex> l (jobLock);
             job = std::move (pending);
             pending = {};
+            jobSource = getSoundSource();
 
             // State restored before prepareToPlay: keep the load until the rate is known so
             // the take is converted once, from the saved rate.
@@ -406,7 +407,7 @@ void TakeEngine::conformToRate()
     const double ratio = rate / take->sampleRate;
     sourceGeneration = take->generation;
     // Converted with the current source: if that changed since the take was analysed, its notes are detected afresh.
-    const bool newSource = take->source != getSoundSource();
+    const bool newSource = take->source != jobSource;
     reanalysing = newSource;
     setSource (std::move (audio), rate,
                (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
@@ -426,7 +427,7 @@ void TakeEngine::setSoundSource (cantor::SoundSource source)
 
 void TakeEngine::reanalyse()
 {
-    if (take == nullptr || take->source == getSoundSource()) // switched back before it ran: keep the notes
+    if (take == nullptr || take->source == jobSource) // switched back before it ran: keep the notes
         return;
     auto audio = take->audio;
     sourceGeneration = take->generation;
@@ -524,7 +525,7 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
     if (convertedFrom)
         data->id = *convertedFrom;
     data->generation = sourceGeneration;
-    data->source = getSoundSource();
+    data->source = jobSource;
     data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate, data->source);
     data->audio = std::move (audio);
 

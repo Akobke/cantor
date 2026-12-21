@@ -666,7 +666,9 @@ TEST ("dest: read-only folder, a file as the parent, a folder as the destination
     std::printf ("    destination is a folder: '%s'\n", e.toRawUTF8());
     CHECK (e.isNotEmpty() && dirDest.getChildFile ("keep.txt").existsAsFile());
     CHECK (strayTemps (scratch()) == 0);
+#if ! defined (_WIN32)
     ro.deleteRecursively();
+#endif
     dirDest.deleteRecursively();
     notDir.deleteFile();
 }
