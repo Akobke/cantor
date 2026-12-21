@@ -742,7 +742,19 @@ TEST ("race: switch while a render runs (long take, edits queued) and back and f
         }
         CHECK (settle (p));
         std::string why;
-        const bool ok = consistent (p, last, &why);
+        // A flip back before the worker re-analysed keeps the take (already analysed with `last`) and its edits
+        // (QA S6 P3 fix), so the notes are the fresh detection with pitch edits on top: compare what was detected.
+        bool ok = consistent (p, last, &why);
+        if (! ok && p.getTake() != nullptr && p.getTake()->source == last)
+        {
+            const auto* t = p.getTake();
+            const auto fresh = analyse (t->audio.data(), (int64_t) t->audio.size(), t->sampleRate, last);
+            const auto& shown = p.getNotes();
+            ok = fresh.notes.size() == shown.size();
+            for (size_t i = 0; ok && i < shown.size(); ++i)
+                ok = shown[i].start == fresh.notes[i].start && shown[i].end == fresh.notes[i].end && shown[i].originalPitch == fresh.notes[i].originalPitch;
+            if (ok) why += " (pitch edits kept: a flip back before re-analysis)";
+        }
         CHECK_MSG (ok, "round %d (%d flips, final %s): %s", round, flips, last == SoundSource::whistle ? "whistle" : "voice", why.c_str());
         // what plays is the shown notes' render
         if (ok)
