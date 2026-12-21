@@ -29,7 +29,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-021 | Select / multi-select / drag pitch (semitone snap, Alt = fine) | P0 | M | done | 020 |
 | BL-022 | Split, merge, delete (mute) notes | P0 | M | done | 021 |
 | BL-023 | Undo/redo (snapshot) | P0 | S | done | 021 |
-| BL-024 | Note resize/move in time UI | P1 | M | todo | 060 |
+| BL-024 | Note resize/move in time UI | P1 | M | done (with BL-061, QA qa_timing) | 060 |
 | BL-025 | Context menus, marquee selection, keyboard shortcuts | P2 | M | todo | 021 |
 | BL-026 | Snap modes (chromatic / scale / off) | P1 | S | done | 031 |
 
@@ -38,8 +38,8 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 |---|---|---|---|---|---|
 | BL-030 | Pitch centre correction per note (to nearest semitone, strength %) | P0 | M | done | 041 |
 | BL-031 | Scales: chromatic, major, minor, custom; key selection | P1 | M | done | 030 |
-| BL-032 | Drift correction (strength %) | P1 | M | todo | 014 |
-| BL-033 | Modulation (vibrato) scaling 0–200 % | P1 | M | todo | 014 |
+| BL-032 | Drift correction (strength %) | P1 | M | done (QA qa_audio_quality) | 014 |
+| BL-033 | Modulation (vibrato) scaling 0–200 % | P1 | M | done (QA qa_audio_quality) | 014 |
 | BL-034 | Automatic correction macro over selection | P1 | S | todo | 030,032 |
 
 ## E4 Transitions & expression
@@ -91,7 +91,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-108 | "Fuzz" on downward shifts: user hears it from −3 st (ladder test). Caused by breath noise inside sung notes (clean synthetic voice is fine); 5 fixes tried without success, see SPRINT.md Sprint 3. Parked by the user: large downward shifts are rare for them | P2 | M | todo | 041 |
 | BL-109 | Opened timing gaps are digital silence: on wet or noisy vocals the noise floor/reverb drops out with a 5 ms fade. Fill with the gap's own room tone (QA P3) | P3 | S | todo | 061 |
 | BL-101 | Tremolo ≥ 10 dB splits one note; repeats more than 24 dB down are missed | P2 | M | todo | 013 |
-| BL-102 | Rough speech/rap loses syllables (spoken 7.0 → 3.2 s, Party_At 8.1 → 5.1 s covered) | P2 | M | todo | 012 |
+| BL-102 | Rough speech/rap loses syllables (spoken 7.0 → 3.2 s, Party_At 8.1 → 5.1 s covered). Partly fixed by D-011 (spoken 17 → 24 %, Party At 27 → 37 % voiced) | P2 | M | todo | 012 |
 | BL-103 | Octave-low after a leap in reverb; wide slow vibrato splits; ±100 cents at 80 Hz loses voicing | P2 | M | todo | 012 |
 | BL-104 | Isolated 10 ms silent windows at −12 st in 14 of 96 files | P3 | S | todo | 078 |
 | BL-106 | One integration test failed once with 16 shards on 8 cores; message lost, never reproduced. Make fixed time windows in tests depend on engine state | P3 | S | todo | 002 |
@@ -100,4 +100,146 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-111 | Voiced breath fragments outside any note take the neighbouring note's shift; melody clipped ×10 gives one note an octave high (pre-existing) | P3 | S | todo | D-011 |
 
 ## E9 Advanced (after monophonic parity)
-BL-090 licensing review (JUCE), BL-091 scale detection, BL-092 multitrack, BL-093 polyphonic detection, BL-094 chord analysis, BL-095 restoration tools.
+BL-090 licensing review (JUCE) → BL-470. Superseded by the epics below: BL-091 scale detection → BL-281,
+BL-092 multitrack → E15, BL-093 polyphonic detection → BL-262, BL-094 chord analysis → BL-283,
+BL-095 restoration tools → BL-250.
+
+---
+# Expanded scope (PRD §13–15)
+Long-term scope, tracked here, **not** in immediate implementation. Order of work is by milestone
+(see `docs/PRD.md` Roadmap): M5 monophonic parity → M6 professional shell → M7 Hum-to-MIDI v1 →
+M8 musical intelligence → M9 ARA2 + multitrack → M10 polyphonic, spectral, AI. Every story needs a
+measurable acceptance test before it enters a sprint. Feature-level status lives in
+`docs/FEATURE_PARITY.md`.
+
+## E10 Visualisation (§13.1) — M6
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-200 | Waveform layer under the notes: multi-resolution peak cache, shared time axis with the note editor | P1 | M | todo | 020 |
+| BL-201 | Waveform opacity, amplitude scale, layer visibility (waveform / notes / pitch curve) | P2 | S | todo | 200 |
+| BL-202 | Stereo: keep channels, show L/R lanes or mono sum; analysis on the sum (pitch editing stays mono) | P2 | M | todo | 200 |
+| BL-203 | Independent horizontal/vertical zoom with keyboard + trackpad; zoom to selection | P1 | S | todo | 020 |
+| BL-204 | Ruler with bars/beats from host tempo and time signature, alongside seconds | P1 | M | todo | 062 |
+| BL-205 | Loop and selection regions (time range), synced to host loop where the host exposes it | P2 | M | todo | 204 |
+| BL-206 | View modes on one model: Note, Waveform, Pitch Analysis (raw f0 + confidence) | P2 | M | todo | 200 |
+| BL-207 | Spectrogram view (STFT, log-frequency, cached off the audio thread) | P2 | M | todo | 206 |
+| BL-208 | Harmonic/overtone overlay on the spectrogram (from f0 track) | P3 | M | todo | 207 |
+| BL-209 | Selection highlighting and multiple editing overlays (e.g. formant, level lanes) | P2 | M | todo | 206 |
+
+## E11 Advanced note editing (§13.2) — M5
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-220 | Note insertion (draw a note over unvoiced/unnoted audio, pitch from analysis or drawn) | P2 | M | todo | 022 |
+| BL-221 | Duplicate, copy and paste notes (pitch/expression parameters; time paste needs E6) | P2 | M | todo | 061 |
+| BL-222 | Note separation editing: move the boundary between touching notes | P1 | S | todo | 061 |
+| BL-223 | Descriptive undo history ("Shift 3 notes +2 st") with a history list | P2 | S | todo | 023 |
+| BL-224 | Note inspector: start, length, pitch, cents, drift, vibrato rate/depth, level, formant; editable fields | P1 | M | todo | 014 |
+| BL-225 | Custom keyboard shortcut map (persisted per user) | P3 | S | todo | 025 |
+| (BL-025, 042, 043 cover context menus/marquee/shortcuts, transitions and freehand curves) | | | | | |
+
+## E12 Vocal-specific processing (§13.3) — M5
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-240 | Classify unvoiced regions: sibilant, plosive/consonant, breath, silence (extends BL-015) | P1 | M | todo | 015 |
+| BL-241 | Sibilant and breath level editing (per region gain, de-ess style, never pitch-shifted) | P1 | M | todo | 240 |
+| BL-242 | Note level (gain) and fades in/out per note, click-free | P1 | M | todo | 041 |
+| BL-243 | Note levelling: compress note-to-note loudness with a strength control | P2 | S | todo | 242 |
+| BL-244 | Attack/release detection and editing (attack length, release tail) | P2 | M | todo | 013 |
+| BL-245 | Portamento/transition detection and control (keep/straighten, with BL-042) | P2 | M | todo | 042 |
+| BL-246 | Correction amount for every macro (pitch, drift, vibrato, timing) with "preserve natural" defaults | P1 | S | todo | 034 |
+| BL-250 | Performance cleanup: remove clicks, mouth noises, unwanted breaths (with E21 suggestions) | P3 | L | todo | 240 |
+
+## E13 Audio algorithms (§13.4) — M10
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-260 | Research: algorithm families (melodic, polyphonic sustained/decaying, percussive, complex), state of the art, licensing | P3 | M | todo | — |
+| BL-261 | Material classifier + manual algorithm selection; monophonic remains default for vocals | P3 | M | todo | 260 |
+| BL-262 | Polyphonic note detection (multi-f0) on sustained material | P3 | L | todo | 260 |
+| BL-263 | Per-note editing inside chords (source separation by harmonic masks) | P3 | L | todo | 262 |
+| BL-264 | Percussive/inharmonic mode: timing and level editing without pitch | P3 | M | todo | 261 |
+
+## E14 Musical intelligence (§13.5) — M8
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-280 | Key detection from the take's notes (pitch-class profile), user can override | P1 | M | todo | 031 |
+| BL-281 | Scale detection incl. modes; suggests scale for snapping | P2 | S | todo | 280 |
+| BL-282 | Custom temperaments and alternative tunings (cents tables, A4 reference, Scala .scl import) | P2 | M | todo | 031 |
+| BL-283 | Chord recognition from a reference (MIDI or audio) and a chord track view | P3 | L | todo | 280 |
+| BL-284 | Tempo detection/mapping from host; quantise to tempo map (extends BL-062) | P1 | M | todo | 062 |
+| BL-285 | Reference-track quantisation (align timing to another track or MIDI) | P2 | L | todo | 284,300 |
+| BL-286 | Tempo manipulation of the take (global stretch) | P3 | M | todo | 060 |
+| BL-287 | Controls over automatic interpretation (which notes, how strong, preview before apply) | P1 | S | todo | 280 |
+
+## E15 Multitrack (§13.6) — M9
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-300 | Multiple tracks in one editor: via ARA2 (BL-070) or instance-to-instance sharing; design spike first | P2 | L | todo | 070 |
+| BL-301 | Show and edit notes of several tracks together, colour per track; group, mute, solo | P2 | L | todo | 300 |
+| BL-302 | Multitrack pitch and timing correction, cross-track quantisation, reference alignment | P3 | L | todo | 301,285 |
+| BL-303 | Harmony editing: lock harmonies to a lead (timing), track-level and global processing | P3 | L | todo | 302 |
+
+## E16 Sound design (§13.7) — M10
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-320 | Research: harmonic-plus-noise model for per-overtone editing (feasibility, quality bar) | P3 | M | todo | 207 |
+| BL-321 | Per-note formant shift (BL-051) exposed as a timbre tool, plus global tone/formant controls | P2 | M | todo | 051 |
+| BL-322 | Harmonic balance (odd/even, tilt) and individual overtone gain where feasible | P3 | L | todo | 320 |
+
+## E17 Hum-to-MIDI Studio (§13.8, signature feature) — M7
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-340 | Vocal-to-MIDI export from the analysed take: notes, velocity from level, pitch bend from the curve; Standard MIDI File | P1 | M | todo | 011 |
+| BL-341 | MIDI drag-and-drop from the editor into the DAW (temp .mid file) | P1 | S | todo | 340 |
+| BL-342 | Interpretation modes: Faithful (raw), Musical (key + tempo quantise with strength); Creative later | P1 | M | todo | 340,280,284 |
+| BL-343 | MIDI preview: built-in simple synth audition; option to send MIDI out to an instrument | P2 | M | todo | 340 |
+| BL-344 | Live capture: mic/track input, low-latency (≤ 30 ms) f0 + streaming segmentation, live pitch display | P1 | L | todo | 010 |
+| BL-345 | Input sensitivity, monitoring, record/playback of takes; multiple takes per session | P1 | M | todo | 344,048 |
+| BL-346 | Melody interpretation: onset/offset, legato/staccato, vibrato, bends, slides, confidence; reject or fix false notes | P1 | M | todo | 344 |
+| BL-347 | Edit MIDI before export (reuses note editor), tempo/time-signature preserved | P2 | M | todo | 340 |
+| BL-348 | Whistle-to-MIDI and Hum-to-Bass presets (range, octave mapping, articulation) | P2 | S | todo | 346 |
+| BL-349 | Rhythm-to-MIDI (beatbox/taps → drum notes) | P3 | M | todo | 264 |
+| BL-350 | Multi-take MIDI: compare takes, pick or merge best notes (with BL-445) | P2 | M | todo | 345 |
+| BL-351 | Creative mode: melodic variations, harmonies, chord suggestions from the melody | P3 | L | todo | 342,283 |
+| BL-352 | Standalone Hum-to-MIDI app mode (mic input, export) | P2 | M | todo | 344 |
+
+## E18 Professional workflow (§13.9) — M6
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-380 | Session recovery: autosave edit state next to the take; recover after a crash | P2 | M | todo | 046 |
+| BL-381 | Audio formats: import WAV/AIFF/FLAC/MP3 (decode), export WAV/AIFF 16/24/32f | P1 | S | todo | 047 |
+| BL-382 | High-quality offline render/export identical to playback (extends BL-047) | P1 | S | todo | 047 |
+| BL-383 | MIDI import as pitch targets (snap notes to a MIDI melody) | P2 | M | todo | 340 |
+| BL-384 | Sample-accurate host positioning audit across hosts (with BL-073) | P1 | S | todo | 073 |
+| BL-385 | Project interchange: export/import edits as a document (JSON) for other instances | P3 | M | todo | 046 |
+| (BL-074 presets/automation, BL-047 export, BL-048 multiple takes cover the rest) | | | | | |
+
+## E19 Formats and compatibility (§13.10) — M6/M9
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-400 | Compatibility matrix doc: format × host × OS, tested/untested; nothing claimed untested (with BL-073) | P1 | S | todo | 073 |
+| BL-401 | AU validation (auval) and test in Logic | P1 | S | todo | 400 |
+| BL-402 | Windows VST3 tested in a host (Live, Reaper) — CI builds only so far | P1 | S | todo | 400 |
+| BL-403 | Standalone app: audio device setup, file import/export, Hum-to-MIDI | P2 | M | todo | 352 |
+| BL-404 | AAX feasibility (PACE signing, Avid developer agreement, cost) | P3 | S | todo | 090 |
+
+## E20 User experience (§13.11) — M6
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-420 | Resizable editor with saved size; high-DPI vector drawing | P1 | S | todo | 020 |
+| BL-421 | Dark and light themes | P3 | S | todo | 420 |
+| BL-422 | Tooltips on every control; clear error messages (load, render, transfer failures) | P1 | S | todo | — |
+| BL-423 | Toolbar with tools (select, pitch, time, draw), customisable layout | P2 | M | todo | 025 |
+| BL-424 | Configurable snapping (pitch, time grid, strength) | P2 | S | todo | 062 |
+| BL-425 | Performance monitor (render queue, CPU, analysis progress) | P3 | S | todo | 070r |
+
+## E21 Differentiation and AI (§14) — M7–M10
+Rules: optional, offline core keeps working without it, measurable user value per story.
+| ID | Story | Pri | Size | Status | Deps |
+|---|---|---|---|---|---|
+| BL-440 | Correction suggestions: flag off-pitch, unsteady or late notes with one-click fixes (local, no cloud) | P2 | M | todo | 280,284 |
+| BL-441 | Automatic harmony generation (diatonic 3rds/6ths in key, rendered from the lead) | P2 | L | todo | 280,321 |
+| BL-442 | Intelligent performance cleanup (breaths, clicks, noise between phrases) | P3 | M | todo | 250 |
+| BL-443 | Melody-to-instrument workflow (hum → MIDI → instrument → arrangement) | P3 | M | todo | 343 |
+| BL-444 | Creative melody interpretation (see BL-351) | P3 | L | todo | 351 |
+| BL-445 | Multi-take comparison: align takes, score pitch/timing, comp the best | P2 | L | todo | 048 |
+| BL-470 | Licensing review: JUCE licence, third-party code/models, commercial distribution | P1 | S | todo | — |

@@ -42,3 +42,5 @@ To reuse an existing JUCE checkout: `-DFETCHCONTENT_SOURCE_DIR_JUCE=/path/to/JUC
 - Edits are non-destructive: the source audio is never modified; rendering is a pure
   function of (source, analysis, edit model).
 - Team roles (PM / Developer / QA) and process: `docs/SPRINT.md`.
+
+Scope tracking: `docs/FEATURE_PARITY.md` (feature parity matrix, reviewed each sprint).

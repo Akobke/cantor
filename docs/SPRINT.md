@@ -157,3 +157,8 @@ notes start 60–120 ms late). Frame-alignment sweep of the QA melody: stray not
 QA (D-011): P1 far-pitch parts absorbed and P2 loud breath absorbed → fixed by slide-only absorption
 (cdea9b2); QA re-verified, recommends acceptance; ctest 22/22. User: "Words show up". **Done.**
 Leftovers BL-110/111 (P3).
+
+### Expanded scope (PRD §13–15) — PM, backlog only
+Added epics E10–E21 (BL-200 … BL-470) with dependencies and priorities, milestone roadmap M5–M10 in
+PRD, and `docs/FEATURE_PARITY.md`. No implementation. Stale statuses fixed: BL-024, 032, 033 done
+(QA suites already cover them). E9 items folded into the new epics.
