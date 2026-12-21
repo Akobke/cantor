@@ -182,3 +182,8 @@ QA on BL-343 (9b74b4b): accept with 3 × P2 → fixed: the processor's own timer
 wins), synth 2× faster; a preview is played only while it belongs to the current take (vocal until it
 is ready). P3 fixed: preview length follows the notes (no 1 s of silence/Play after the take); key
 holds the take, so a reused address cannot hide a new take. Edit cost on a 5 min take: 390 → < 1 ms.
+Windows CI (main 860165d) failed qa5 once: a restore 20 ms after Transfer ended showed the old
+recording. Cause: a recording got its order number at the next processor timer tick, so a load or
+restore inside that window counted as older. Fix: `flushEndedCapture()` before a load/restore takes its
+number. Deterministic test "restore or load right after a recording ends wins over the recording"
+fails on the old code (both cases) and passes now. Severity P2 (user-visible: stop Transfer, load at once).

@@ -90,6 +90,8 @@ public:
 
 private:
     void timerCallback() override;
+    /** Hands a recording that has ended to the engine; true if there was one. Any thread. */
+    bool flushEndedCapture();
     void notesChanged();
 
     TakeEngine engine;

@@ -1838,3 +1838,27 @@ TEST ("integration: Hear MIDI plays the notes on the synth, then the vocal again
     p.setMidiPreview (false, false);
     file.deleteFile();
 }
+
+// A recording that ended just before a restore or load (before the processor's timer ran) is
+// older than them: the restored/loaded take is shown, not the recording (Windows CI race, Sprint 4).
+TEST ("integration: restore or load right after a recording ends wins over the recording")
+{
+    const auto file = melodyFile (2.0, 0.0);
+    const auto state = projectWith (file, 2.0);
+    const auto x = tone (330.0, 1.0);
+    for (int action = 0; action < 2; ++action)
+    {
+        FakeHead head;
+        Proc p;
+        setup (p, head, 44100.0, 1, 2048);
+        record (p, head, x, 0); // ends here, no message-loop pass yet
+        if (action == 0) restore (p, state); else p.loadAudioFile (file);
+        settle (p, 44100.0);
+        for (int i = 0; i < 25; ++i) pump (20);
+        const auto* t = p.getTake();
+        CHECK_MSG (t != nullptr && t->audio.size() != x.size() && ! p.getNotes().empty() && std::abs (p.getNotes()[0].originalPitch - 57.0) < 0.5,
+                   "%s right after recording: shown take has %zu samples (recording %zu)", action == 0 ? "restore" : "load", t ? t->audio.size() : 0, x.size());
+        rememberTake (p);
+    }
+    file.deleteFile();
+}
