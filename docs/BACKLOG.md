@@ -96,6 +96,8 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-104 | Isolated 10 ms silent windows at −12 st in 14 of 96 files | P3 | S | todo | 078 |
 | BL-106 | One integration test failed once with 16 shards on 8 cores; message lost, never reproduced. Make fixed time windows in tests depend on engine state | P3 | S | todo | 002 |
 | BL-105 | Load button file dialog has no automated test; rate change during Transfer untested | P3 | S | todo | 077 |
+| BL-110 | Detection leftovers (D-011 QA): a 50 ms scoop 2.8 st above its word can end in no note (join limit at a steep boundary); a loud whisper 10 dB below the voice can become a stray note; a rough slide flips between 1 and 2 notes with sample alignment | P3 | S | todo | D-011 |
+| BL-111 | Voiced breath fragments outside any note take the neighbouring note's shift; melody clipped ×10 gives one note an octave high (pre-existing) | P3 | S | todo | D-011 |
 
 ## E9 Advanced (after monophonic parity)
 BL-090 licensing review (JUCE), BL-091 scale detection, BL-092 multitrack, BL-093 polyphonic detection, BL-094 chord analysis, BL-095 restoration tools.

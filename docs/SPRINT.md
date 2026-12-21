@@ -154,3 +154,6 @@ user's audio with the words that go missing.
 User's vocal (not committed): "dark" lost its scoop, "they" was a 50 ms stub. Fixed by D-011;
 regression test "analysis: a rough slide into a word belongs to the word" (fails on the old code:
 notes start 60–120 ms late). Frame-alignment sweep of the QA melody: stray notes 5/60 → 2/60.
+QA (D-011): P1 far-pitch parts absorbed and P2 loud breath absorbed → fixed by slide-only absorption
+(cdea9b2); QA re-verified, recommends acceptance; ctest 22/22. User: "Words show up". **Done.**
+Leftovers BL-110/111 (P3).
