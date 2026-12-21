@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cantor/PitchCurve.h"
+#include "cantor/PitchDetector.h"
 
 namespace cantor
 {
@@ -17,7 +18,7 @@ struct Analysis
     NoteList notes;
 };
 
-Analysis analyse (const float* samples, int64_t numSamples, double sampleRate);
+Analysis analyse (const float* samples, int64_t numSamples, double sampleRate, SoundSource source = SoundSource::voice);
 
 /** TD-PSOLA resynthesis (DECISIONS D-003). Voiced grains (2 periods, centred on pitch
     marks) are re-spaced to the edited pitch, which preserves formants. Unvoiced audio is

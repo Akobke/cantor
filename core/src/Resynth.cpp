@@ -118,10 +118,10 @@ PitchMarks findPitchMarks (const float* x, int64_t n, const PitchTrack& track)
     return marks;
 }
 
-Analysis analyse (const float* samples, int64_t numSamples, double sampleRate)
+Analysis analyse (const float* samples, int64_t numSamples, double sampleRate, SoundSource source)
 {
     Analysis a;
-    a.track = PitchDetector().analyse (samples, numSamples, sampleRate);
+    a.track = PitchDetector (PitchDetector::paramsFor (source)).analyse (samples, numSamples, sampleRate);
     const NoteSegmenter segmenter;
     a.notes = segmenter.segment (a.track);
     segmenter.rejectUnclear (a.track, a.notes);

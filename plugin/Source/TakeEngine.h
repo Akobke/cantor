@@ -86,7 +86,12 @@ public:
         std::shared_ptr<const TakeData> take;
         cantor::NoteList notes;
         bool ownsFile = false; // the take file is our copy of a loaded file (never a recording)
+        bool reanalysed = false; // the same take analysed again for a new sound source: its notes replace the old ones
     };
+    /** Voice or whistle (BL-358): the pitch range for analysis and the live view. Changing it analyses the shown
+        take again (its notes are detected afresh). */
+    void setSoundSource (cantor::SoundSource source);
+    cantor::SoundSource getSoundSource() const { return (cantor::SoundSource) soundSource.load(); }
     /** Polled from the message thread: a newly analysed take, if any. */
     std::optional<Result> popResult();
     juce::String getStatus() const;
@@ -103,6 +108,7 @@ private:
     void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
                     std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom = {}, bool recorded = false);
     void conformToRate();
+    void reanalyse();
     void renderNow (const cantor::NoteList& notes);
     void publish (std::unique_ptr<RenderedTake> take);
     void collectRetired();
@@ -147,6 +153,7 @@ private:
         bool loadPersist = false;
         double loadNotesRate = 0.0;
         bool conform = false;
+        bool reanalyse = false;
         std::optional<cantor::NoteList> render;
         std::shared_ptr<const TakeData> renderTake;
     };
@@ -158,6 +165,8 @@ private:
     std::optional<Result> result;
     juce::String status;
     std::atomic<bool> busy { false };
+    std::atomic<int> soundSource { 0 };
+    bool reanalysing = false; // worker thread: setSource is analysing the shown take again
 
     std::shared_ptr<const TakeData> take; // worker only
     uint64_t sourceGeneration = 0;        // worker only: generation of the take being made

@@ -5,6 +5,13 @@
 namespace cantor
 {
 
+/** What was recorded (BL-358): sets the pitch range the detector searches. */
+enum class SoundSource
+{
+    voice,  // 60-1100 Hz: singing, humming
+    whistle // 350-4200 Hz: whistling (F4-C8)
+};
+
 /** Monophonic f0 estimation (YIN, de Cheveigné & Kawahara 2002) with an FFT-based
     difference function; the pitch path is chosen across frames by a Viterbi search. */
 class PitchDetector
@@ -26,6 +33,18 @@ public:
         double silenceRms = 0.001;      // ~ -60 dBFS
         double minVoicedSeconds = 0.02; // shorter voiced runs are dropped
     };
+
+    /** The detector settings for a source: voice is the default Params; whistle searches 350-4200 Hz. */
+    static Params paramsFor (SoundSource source)
+    {
+        Params p;
+        if (source == SoundSource::whistle)
+        {
+            p.minHz = 350.0;
+            p.maxHz = 4200.0;
+        }
+        return p;
+    }
 
     PitchDetector() = default;
     explicit PitchDetector (Params p) : params (p) {}

@@ -1992,3 +1992,91 @@ TEST ("integration: Hum-to-Bass export is octaves lower, has no bends, and is sa
     rememberTake (p);
     file.deleteFile();
 }
+
+TEST ("integration: Whistle source analyses the take again, is saved with the project, and loads whistled takes right (BL-358)")
+{
+    // A whistled tune C6 D6 E6 G6 (above the voice range): nearly a sine, a little breath.
+    std::vector<float> x ((size_t) (2.4 * 44100.0), 0.0f);
+    const double keys[] = { 84, 86, 88, 91 };
+    double phase = 0.0;
+    juce::Random breath (358);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = (double) i / 44100.0;
+        const int k = (int) ((t - 0.2) / 0.5);
+        const double local = t - 0.2 - 0.5 * k;
+        if (t < 0.2 || k > 3 || local > 0.4) { x[i] = 0.002f * (breath.nextFloat() * 2.0f - 1.0f); continue; }
+        phase += 2.0 * M_PI * 440.0 * std::exp2 ((keys[k] - 69.0) / 12.0) / 44100.0;
+        x[i] = (float) (0.3 * std::min ({ 1.0, local / 0.02, (0.4 - local) / 0.02 }) * std::sin (phase));
+    }
+    auto file = juce::File::createTempFile (".wav");
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (file.createOutputStream().release(), 44100.0, 1, 24, {}, 0));
+        const float* ch[] = { x.data() };
+        w->writeFromFloatArrays (ch, 1, (int) x.size());
+    }
+    auto matches = [&] (const cantor::NoteList& notes)
+    {
+        if (notes.size() != 4) return false;
+        for (size_t i = 0; i < 4; ++i)
+            if (std::abs (notes[i].pitch() - keys[i]) > 0.3) return false;
+        return true;
+    };
+
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    settle (p, 44100.0);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    CHECK (p.getSoundSource() == cantor::SoundSource::voice);
+    const auto voiceId = p.getTake()->id;
+    const auto voiceFile = p.getTake()->file;
+    const auto voiceSerial = p.getTakeSerial();
+    CHECK_MSG (! matches (p.getNotes()), "the voice range found the whistled tune");
+
+    p.setSoundSource (cantor::SoundSource::whistle);
+    for (int i = 0; i < 300 && p.getTakeSerial() == voiceSerial; ++i) pump (20);
+    settle (p, 44100.0);
+    CHECK_MSG (p.getTakeSerial() != voiceSerial && p.getTake() != nullptr, "the take was not analysed again");
+    if (const auto t = p.getTake())
+        CHECK_MSG (t->id == voiceId && t->file == voiceFile, "the take is not the same take: id %d file %d",
+                   (int) (t->id == voiceId), (int) (t->file == voiceFile));
+    else
+        CHECK_MSG (false, "no take after switching to Whistle");
+    CHECK_MSG (matches (p.getNotes()), "%zu notes after switching to Whistle", p.getNotes().size());
+    CHECK (! p.undo()); // the old notes belong to the old pitch track
+
+    // Saved and restored with the project, notes and all; the restored take is analysed with the whistle range.
+    auto edited = p.getNotes();
+    const auto saved = save (p);
+    Proc q;
+    FakeHead qhead;
+    setup (q, qhead, 44100.0, 1, 512);
+    restore (q, saved);
+    settle (q, 44100.0);
+    CHECK (q.getSoundSource() == cantor::SoundSource::whistle);
+    CHECK (q.getTake() != nullptr && matches (q.getNotes()) && q.getNotes().size() == edited.size());
+    if (q.getTake() != nullptr)
+    {
+        size_t voiced = 0;
+        for (size_t i = 0; i < q.getTake()->analysis.track.frames.size(); ++i) voiced += q.getTake()->analysis.track.isVoiced (i) && q.getTake()->analysis.track.midi (i) > 80.0;
+        CHECK_MSG (voiced > 200, "restored take's pitch track has %zu frames above G#5", voiced);
+    }
+    const auto sung = melodyFile (2.0, 0.0);
+    auto older = projectWith (sung, 1.0); // a project from before the setting existed is a voice project
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (older.getData(), (int) older.getSize());
+        CHECK (xml != nullptr && ! xml->hasAttribute ("soundSource") == false);
+        if (xml != nullptr) { xml->removeAttribute ("soundSource"); juce::AudioProcessor::copyXmlToBinary (*xml, older); }
+    }
+    restore (q, older);
+    settle (q, 44100.0);
+    CHECK (q.getSoundSource() == cantor::SoundSource::voice);
+    CHECK (q.getTake() != nullptr && q.getNotes().size() == 3);
+    rememberTake (p);
+    file.deleteFile();
+    sung.deleteFile();
+}

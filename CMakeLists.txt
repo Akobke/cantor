@@ -41,6 +41,7 @@ add_executable(cantor_tests
     tests/ResynthTests.cpp
     tests/TimingTests.cpp
     tests/MidiTests.cpp
+    tests/WhistleTests.cpp
     tests/LivePitchTests.cpp)
 target_link_libraries(cantor_tests PRIVATE cantor_core)
 target_include_directories(cantor_tests PRIVATE tests)

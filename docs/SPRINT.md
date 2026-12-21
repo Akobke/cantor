@@ -244,3 +244,6 @@ Goal: the MIDI export can play a bass part from a hummed line; CI costs a fracti
 - QA S6 round 2 (accept, 1 P3): Faithful and Musical could land an octave apart when quantise merged a note away.
   Fixed: the octave is chosen from the sung notes before quantise (Fm hook: both -12 now).
 - BL-348 accepted (PM). CI is blocked by GitHub billing; all 28 CTest groups pass locally on macOS.
+- BL-358 Whistle-to-MIDI: "Voice / Whistle" toolbar menu (saved with the project). Whistle analyses 350-4200 Hz
+  (voice: 60-1100 Hz), for the take and the live view. Changing it analyses the shown take again in place (same
+  take id and file) and detects its notes afresh; undo history is cleared (old notes belong to the old pitch track).

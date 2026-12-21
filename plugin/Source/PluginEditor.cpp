@@ -87,7 +87,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &transferButton, &loadButton, &playButton, &undoButton, &redoButton,
                                                               &mergeButton, &muteButton, &correctButton, &correctStrength,
                                                               &keyLabel, &keyBox, &scaleBox, &strengthLabel, &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
-                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton, &bendRangeBox, &instrumentBox })
+                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton, &bendRangeBox, &instrumentBox, &sourceBox })
         addAndMakeVisible (c);
 
     // ---- Hum-to-MIDI export ----------------------------------------------------------------
@@ -100,6 +100,13 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     hearMidiButton.onClick = midiModeBox.onChange = [this] { audioProcessor.setMidiPreview (hearMidiButton.getToggleState(), midiModeBox.getSelectedId() == 2); };
     hearMidiButton.setToggleState (audioProcessor.isMidiPreview(), juce::dontSendNotification);
     midiModeBox.setSelectedId (audioProcessor.isMidiPreviewMusical() ? 2 : 1, juce::dontSendNotification);
+    sourceBox.addItemList ({ "Voice", "Whistle" }, 1);
+    sourceBox.setTooltip ("What you recorded. Voice: singing or humming (60-1100 Hz). Whistle: whistling (350-4200 Hz). "
+                          "Changing it detects the take's notes again; edits to this take are replaced.");
+    sourceBox.onChange = [this]
+    {
+        audioProcessor.setSoundSource (sourceBox.getSelectedId() == 2 ? cantor::SoundSource::whistle : cantor::SoundSource::voice);
+    };
     instrumentBox.addItemList ({ "As sung", "Hum-to-Bass" }, 1);
     instrumentBox.setTooltip ("What the MIDI plays. As sung: the melody where you sang it, with pitch bend. "
                               "Hum-to-Bass: moved down by octaves into the bass range (E1-G3, centred on E2), "
@@ -276,6 +283,7 @@ void CantorAudioProcessorEditor::syncScaleBoxes()
     bendRangeBox.setSelectedId (bend == 24 ? 3 : bend == 12 ? 2 : 1, juce::dontSendNotification);
     const bool bass = audioProcessor.getMidiInstrument() == cantor::MidiInstrument::bass;
     instrumentBox.setSelectedId (bass ? 2 : 1, juce::dontSendNotification);
+    sourceBox.setSelectedId (audioProcessor.getSoundSource() == cantor::SoundSource::whistle ? 2 : 1, juce::dontSendNotification);
     bendRangeBox.setEnabled (! bass);
 }
 
@@ -371,7 +379,7 @@ void CantorAudioProcessorEditor::resized()
     statusLabel.setBounds (bar);
 
     bar = toolbar.reduced (0, 2);
-    const int sliderWidth = juce::jlimit (80, 160, (bar.getWidth() - 700) / 3);
+    const int sliderWidth = juce::jlimit (80, 160, (bar.getWidth() - 790) / 3);
     place (keyLabel, 32, 0);
     place (keyBox, 58);
     place (scaleBox, 100, 8);
@@ -382,6 +390,7 @@ void CantorAudioProcessorEditor::resized()
     place (driftSlider, sliderWidth, 8);
     place (modulationLabel, 72, 0);
     place (modulationSlider, sliderWidth, 12);
+    place (sourceBox, 86);
     place (instrumentBox, 106);
     place (bendRangeBox, 96, 0);
 

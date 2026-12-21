@@ -105,3 +105,9 @@ splits) and are drawn as outlines: when recording stops, the offline analysis re
 take, editing and MIDI export never depend on live results. Corpus (15 clips, random blocks): final
 frames within 0.1 st of offline on 98.2–100 % of voiced frames; note counts within −10 / +4 of offline
 except dip-split repeats; 120–190x realtime. Runs on the take worker, never the audio thread.
+
+## D-014 Sound source sets the detector range (2026-12-21)
+Whistles (F5-C8) sit above the voice detector's 1100 Hz ceiling, and widening the voice range invites octave errors
+on sung takes. So the range is chosen per project: Voice (60-1100 Hz, unchanged and bit-identical) or Whistle
+(350-4200 Hz). Changing it re-analyses the shown take and replaces its notes (they belong to the old pitch track),
+clearing undo. The MIDI export keeps the whistled pitch (as sung); Hum-to-Bass works on whistles as on voice.

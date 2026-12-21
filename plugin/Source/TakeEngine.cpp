@@ -370,6 +370,8 @@ void TakeEngine::run()
 
         if (job.conform && ! job.loadFile && ! job.finishCaptureAt)
             conformToRate();
+        if (job.reanalyse && ! job.loadFile && ! job.finishCaptureAt)
+            reanalyse();
 
         if (job.render && take != nullptr && job.renderTake == take)
         {
@@ -406,6 +408,26 @@ void TakeEngine::conformToRate()
                scaleNotes (lastNotes, ratio), false, take->id);
 }
 
+void TakeEngine::setSoundSource (cantor::SoundSource source)
+{
+    if (soundSource.exchange ((int) source) == (int) source)
+        return;
+    std::lock_guard<std::mutex> l (jobLock);
+    pending.reanalyse = true;
+    notify();
+}
+
+void TakeEngine::reanalyse()
+{
+    if (take == nullptr)
+        return;
+    auto audio = take->audio;
+    sourceGeneration = take->generation;
+    reanalysing = true;
+    setSource (std::move (audio), take->sampleRate, take->timelineStart, take->file, std::nullopt, false, take->id);
+    reanalysing = false;
+}
+
 void TakeEngine::drainCapture()
 {
     std::lock_guard<std::mutex> l (captureLock);
@@ -419,7 +441,9 @@ void TakeEngine::drainLocked (bool feed)
         // A new recording: whatever is left belongs to one that was replaced before it was taken.
         drainedEpoch = epoch;
         captureBuffer.clear();
-        liveTracker = std::make_unique<cantor::LivePitchTracker> (sampleRate.load());
+        cantor::LivePitchTracker::Params liveParams;
+        liveParams.detector = cantor::PitchDetector::paramsFor (getSoundSource());
+        liveTracker = std::make_unique<cantor::LivePitchTracker> (sampleRate.load(), liveParams);
         const std::lock_guard<std::mutex> v (liveLock);
         live = {};
         live.recording = epoch;
@@ -493,7 +517,7 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
     if (convertedFrom)
         data->id = *convertedFrom;
     data->generation = sourceGeneration;
-    data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate);
+    data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate, getSoundSource());
     data->audio = std::move (audio);
 
     const auto finalNotes = notes ? *notes : data->analysis.notes;
@@ -509,7 +533,7 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
             else if (result->ownsFile)
                 result->take->file.deleteFile();
         }
-        result = Result { data, finalNotes, ownsFile };
+        result = Result { data, finalNotes, ownsFile, reanalysing };
     }
 
     renderNow (finalNotes);

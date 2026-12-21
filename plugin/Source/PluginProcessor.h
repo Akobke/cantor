@@ -42,6 +42,8 @@ public:
 
     // ---- message-thread API for the editor -----------------------------------
     const TakeData* getTake() const { return take.get(); }
+    /** Bumped whenever the shown take changes (load, transfer, rate change, restore, new sound source). */
+    uint64_t getTakeSerial() const { return takeSerial.load(); }
     const cantor::NoteList& getNotes() const { return notes; }
 
     /** Applies an undoable edit. Returns false (and records nothing) if `edit` returns false. */
@@ -89,6 +91,10 @@ public:
     int getMidiBendRange() const { return midiBendRange.load(); }
     /** What the exported/previewed MIDI plays (BL-348): as sung, or Hum-to-Bass. Saved with the project. */
     void setMidiInstrument (cantor::MidiInstrument i) { midiInstrument.store ((int) i); }
+    /** Voice or whistle (BL-358): the pitch range the take is analysed with. Changing it analyses the shown take
+        again, replacing its notes. Saved with the project. */
+    void setSoundSource (cantor::SoundSource s) { engine.setSoundSource (s); }
+    cantor::SoundSource getSoundSource() const { return engine.getSoundSource(); }
     cantor::MidiInstrument getMidiInstrument() const { return (cantor::MidiInstrument) midiInstrument.load(); }
     /** Message thread (the processor's timer calls it while on): queues a re-render on the preview
         thread when the take, notes, mode, tempo or scale changed. waitForMidiPreview: tests only. */

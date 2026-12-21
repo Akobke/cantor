@@ -255,7 +255,17 @@ void CantorAudioProcessor::timerCallback()
     {
         const juce::ScopedLock l (stateLock); // a save sees the restored state or the new take, never neither
         restored = {};
-        if (take != nullptr && take->id == result->take->id)
+        if (take != nullptr && take->id == result->take->id && result->reanalysed)
+        {
+            // Analysed again for a new sound source: the notes are detected afresh (the old ones
+            // belong to the old pitch track).
+            take = result->take;
+            ++takeSerial;
+            notes = std::move (result->notes);
+            gestureStart.reset();
+            history.clear();
+        }
+        else if (take != nullptr && take->id == result->take->id)
         {
             // The same take at a new sample rate: convert the notes as they are now, including
             // edits made while the conversion was running.
@@ -448,6 +458,7 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("scaleRoot", scale.root, nullptr);
     state.setProperty ("scaleCustom", (int) scale.customMask, nullptr);
     state.setProperty ("midiBendRange", midiBendRange.load(), nullptr);
+    state.setProperty ("soundSource", getSoundSource() == cantor::SoundSource::whistle ? "whistle" : "voice", nullptr);
     state.setProperty ("midiInstrument", getMidiInstrument() == cantor::MidiInstrument::bass ? "bass" : "asSung", nullptr);
     const juce::ScopedLock l (stateLock);
     if (restored.isValid())
@@ -481,6 +492,7 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     setScale ({ (cantor::Scale::Type) juce::jlimit (0, 3, (int) state["scaleType"]), (int) state["scaleRoot"],
                 (uint16_t) (int) state.getProperty ("scaleCustom", 0xfff) });
     setMidiBendRange ((int) state.getProperty ("midiBendRange", 2));
+    setSoundSource (state.getProperty ("soundSource", "voice").toString() == "whistle" ? cantor::SoundSource::whistle : cantor::SoundSource::voice);
     setMidiInstrument (state.getProperty ("midiInstrument", "asSung").toString() == "bass" ? cantor::MidiInstrument::bass : cantor::MidiInstrument::asSung);
 
     // The restored state replaces whatever was shown or loading, also when it has no take.
