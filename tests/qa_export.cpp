@@ -922,6 +922,8 @@ int main (int argc, char** argv)
         if (filter ? ! std::strstr (c.name, filter) : defect)
             continue;
         const int before = cantor_test::failures();
+        std::printf ("[ RUN  ] %s\n", c.name); // so a crash names its test (CI)
+        std::fflush (stdout);
         const auto t0 = std::chrono::steady_clock::now();
         c.fn();
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - t0).count();
