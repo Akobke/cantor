@@ -699,13 +699,16 @@ TEST ("capture: live view paint cost vs recording length")
         EditorRig rig (p);
         record (p, head, x, 0, 2048, 30.0, {}, false);
         pump (150);
-        double worst = 0;
+        // Median of 5: the first paint includes warm-up, and CI runners jitter.
+        std::vector<double> paints;
         for (int k = 0; k < 5; ++k)
         {
             const auto p0 = std::chrono::steady_clock::now();
             auto img = rig.roll->createComponentSnapshot (rig.roll->getLocalBounds());
-            worst = std::max (worst, ms (p0));
+            paints.push_back (ms (p0));
         }
+        std::sort (paints.begin(), paints.end());
+        const double worst = paints[2];
         std::printf ("    %3.0f s recording: live view paint %.1f ms (showing live %d)\n", secs, worst, (int) rig.roll->isShowingLive());
         if (secs == 60.0) first = worst;
         if (secs == 180.0) last = worst;
@@ -1013,6 +1016,103 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI juce;
     TakeEngine::setTakesFolder (scratch().getChildFile ("Takes"));
+    if (argc > 2 && std::strcmp (argv[1], "--paintbench") == 0)
+    {
+        // qa_live --paintbench <seconds>: median of 31 live-view paints of a recording in progress that long (manual)
+        const double sr = 44100.0, secs = std::atof (argv[2]);
+        const auto x = phrase (sr, secs, 12);
+        Head head;
+        CantorAudioProcessor p;
+        setup (p, head, sr);
+        EditorRig rig (p);
+        record (p, head, x, 0, 2048, 30.0, {}, false);
+        pump (300);
+        std::vector<double> t;
+        for (int k = 0; k < 31; ++k)
+        {
+            const auto p0 = std::chrono::steady_clock::now();
+            auto img = rig.roll->createComponentSnapshot (rig.roll->getLocalBounds());
+            t.push_back (ms (p0));
+        }
+        std::sort (t.begin(), t.end());
+        std::printf ("%.0f s: median %.2f ms, min %.2f ms (live %d)\n", secs, t[15], t[0], (int) rig.roll->isShowingLive());
+        blockAt (p, head, x, 0, (int64_t) x.size() + 4096, 4096, false);
+        p.releaseResources();
+        scratch().deleteRecursively();
+        return 0;
+    }
+    if (argc > 2 && std::strcmp (argv[1], "--paintdump") == 0)
+    {
+        // qa_live --paintdump <out folder>: a recording in progress (sung phrase + breath noise), live view
+        // painted at several scroll/zoom positions; raw ARGB per view, for comparing two builds pixel by pixel.
+        const double sr = 44100.0;
+        auto x = phrase (sr, 120.0, 5);
+        const auto n = signals::noise (sr, 120.0, 0.05f, 3);
+        for (size_t k = 0; k < x.size(); ++k)
+            if (std::fmod ((double) k / sr, 7.0) > 5.5) x[k] += n[k]; // breath-like noise in every 7 s
+        const juce::File out (argv[2]);
+        out.createDirectory();
+        Head head;
+        CantorAudioProcessor p;
+        setup (p, head, sr);
+        record (p, head, x, 0, 2048, 30.0, {}, false);
+        for (int i = 0; i < 400; ++i)
+        {
+            pump (20);
+            LiveCapture v;
+            p.updateLiveCapture (v);
+            if (v.samples >= (int64_t) x.size()) { pump (200); break; }
+        }
+        EditorRig rig (p); // opened now, so its view follows nothing that depends on timing
+        pump (300);
+        auto* roll = rig.roll;
+        auto wheel = [&] (float dx, float dy, juce::ModifierKeys mods, float atX)
+        {
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            const juce::Point<float> pos (atX, 200.0f);
+            const juce::MouseEvent e (src, pos, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, roll, roll, juce::Time::getCurrentTime(), pos, juce::Time::getCurrentTime(), 0, false);
+            juce::MouseWheelDetails w { dx, dy, false, false, false };
+            roll->mouseWheelMove (e, w);
+        };
+        int shot = 0;
+        auto dump = [&] (const char* what)
+        {
+            auto img = roll->createComponentSnapshot (roll->getLocalBounds(), true, 1.0f).convertedToFormat (juce::Image::ARGB);
+            juce::Image::BitmapData d (img, juce::Image::BitmapData::readOnly);
+            juce::FileOutputStream os (out.getChildFile (juce::String (++shot) + ".raw"));
+            os.setPosition (0); os.truncate();
+            for (int y = 0; y < img.getHeight(); ++y) os.write (d.getLinePointer (y), (size_t) img.getWidth() * 4);
+            juce::FileOutputStream ps (out.getChildFile (juce::String (shot) + ".png"));
+            ps.setPosition (0); ps.truncate();
+            juce::PNGImageFormat().writeImageToStream (img, ps);
+            std::printf ("%d %s live=%d\n", shot, what, (int) roll->isShowingLive());
+        };
+        const auto cmd = juce::ModifierKeys (juce::ModifierKeys::commandModifier);
+        const auto shift = juce::ModifierKeys (juce::ModifierKeys::shiftModifier);
+        wheel (0.0f, 1000.0f, shift, 300.0f); // to the start (clamped): the view no longer depends on timing
+        wheel (0.0f, -(120.0f - 8.0f) * 120.0f / 400.0f - 1.0f / 400.0f * 120.0f, shift, 300.0f); // end in view: provisional tail
+        dump ("end in view (provisional tail)");
+        for (float back : { 0.37f, 1.13f, 2.9f, 7.71f })
+        {
+            wheel (0.0f, back, shift, 300.0f);
+            dump ("scrolled back");
+        }
+        for (int k = 0; k < 3; ++k) { wheel (0.0f, -0.5f, cmd, 400.0f); dump ("zoomed out"); }
+        for (int k = 0; k < 6; ++k) { wheel (0.0f, -1.0f, cmd, 400.0f); }
+        dump ("zoomed out fully");
+        for (int k = 0; k < 8; ++k) { wheel (0.0f, 1.0f, cmd, 700.0f); }
+        dump ("zoomed in fully");
+        for (float back : { 0.013f, 0.021f, 0.034f, 0.055f, -0.2f })
+        {
+            wheel (0.0f, back, shift, 300.0f);
+            dump ("zoomed in, scrolled (left edge across notes)");
+        }
+        std::fflush (stdout);
+        blockAt (p, head, x, 0, (int64_t) x.size() + 512, 512, false);
+        p.releaseResources();
+        scratch().deleteRecursively();
+        return 0;
+    }
     if (argc > 3 && std::strcmp (argv[1], "--snap") == 0)
     {
         // qa_live --snap <wav> <out folder>: streams the file through Transfer at 4x and saves the live view (manual visual check)
