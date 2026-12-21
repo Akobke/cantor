@@ -203,3 +203,15 @@ foreach(shard 0 1)
 endforeach()
 add_test(NAME qa_live_defects COMMAND qa_live defect)
 set_tests_properties(qa_live_defects PROPERTIES DISABLED TRUE TIMEOUT 900)  # no open defects: an empty run fails
+
+# QA, Hum-to-Bass MIDI preset (BL-348): octave mapping, folding, legato, blips, Musical mode, edits,
+# Hear MIDI preview, project state and the editor's instrument/bend boxes.
+# qa_bass_defects: the QA S6 defects (Musical blips, rest after a dropped blip, octave by fewest folds), fixed: guards.
+add_executable(qa_bass
+    tests/qa_bass.cpp)
+target_include_directories(qa_bass PRIVATE tests)
+target_link_libraries(qa_bass PRIVATE cantor_plugin_testable)
+add_test(NAME qa_bass COMMAND qa_bass)
+set_tests_properties(qa_bass PROPERTIES TIMEOUT 300)
+add_test(NAME qa_bass_defects COMMAND qa_bass defect)
+set_tests_properties(qa_bass_defects PROPERTIES TIMEOUT 300)

@@ -1,3 +1,4 @@
+#include <climits>
 #include "cantor/MidiExport.h"
 #include "cantor/PitchCurve.h"
 
@@ -72,25 +73,78 @@ namespace
     }
 }
 
-/** Instrument shaping (BL-348): blips, octave placement, range, legato. Notes are sorted by start. */
-static void shape (std::vector<MidiNote>& out, const MidiExportOptions& o)
+/** Legato: a gap shorter than `gap` is closed by extending the earlier note (never overlaps). */
+static void closeGaps (std::vector<MidiNote>& out, double gap)
 {
-    if (o.minNoteSeconds > 0.0)
-        out.erase (std::remove_if (out.begin(), out.end(), [&] (const MidiNote& m) { return m.end - m.start < o.minNoteSeconds; }), out.end());
+    for (size_t i = 0; i + 1 < out.size(); ++i)
+    {
+        const double g = out[i + 1].start - out[i].end;
+        if (g > 0.0 && g < gap)
+            out[i].end = out[i + 1].start;
+    }
+}
+
+/** Instrument shaping on the sung timing, before quantise (BL-348): legato on the sung gaps, then blips dropped.
+    A dropped blip that was joined to the note before it hands its time to that note, so dropping it leaves no rest
+    the singer did not make. Notes are sorted by start. */
+static void shapeTiming (std::vector<MidiNote>& out, const MidiExportOptions& o)
+{
+    std::vector<bool> keep (out.size(), true);
+    for (size_t i = 0; i < out.size(); ++i)
+        keep[i] = out[i].end - out[i].start >= o.minNoteSeconds; // on the sung length, before legato lengthens it
+    if (o.legatoGapSeconds > 0.0)
+        closeGaps (out, o.legatoGapSeconds);
+    std::vector<MidiNote> kept;
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        if (keep[i])
+            kept.push_back (std::move (out[i]));
+        else if (o.legatoGapSeconds > 0.0 && ! kept.empty() && out[i].start - kept.back().end < 1e-9)
+            kept.back().end = std::max (kept.back().end, out[i].end); // joined to the note before: hand it the time
+    }
+    out = std::move (kept);
+    if (o.legatoGapSeconds > 0.0)
+        closeGaps (out, o.legatoGapSeconds); // the gap after a dropped blip, as sung
+}
+
+/** Instrument shaping of the keys (BL-348): whole-octave placement, then folding into the range.
+    The octave is the one needing the fewest folds (keeps the melody's shape), then the median nearest the target. */
+static void shapeKeys (std::vector<MidiNote>& out, const MidiExportOptions& o)
+{
     if (out.empty())
         return;
-
+    const bool fold = o.highestKey - o.lowestKey >= 11;
     int shift = o.transposeSemitones;
     if (o.autoOctave)
     {
         std::vector<int> keys;
         for (const auto& m : out)
-            keys.push_back (m.key);
+            keys.push_back (m.key + o.transposeSemitones);
         std::nth_element (keys.begin(), keys.begin() + (ptrdiff_t) (keys.size() / 2), keys.end());
-        const int median = keys[keys.size() / 2] + shift;
-        shift += 12 * (int) std::lround ((o.targetCentreKey - median) / 12.0);
+        const int median = keys[keys.size() / 2];
+        int best = 0, bestFolds = INT_MAX, bestDistance = INT_MAX;
+        for (int octaves = -10; octaves <= 10; ++octaves)
+        {
+            const int s = 12 * octaves;
+            const int distance = std::abs (median + s - o.targetCentreKey);
+            if (distance > 18) // only the octaves around the target
+                continue;
+            int folds = 0;
+            if (fold)
+                for (const auto& m : out)
+                {
+                    const int k = m.key + o.transposeSemitones + s;
+                    folds += k < o.lowestKey || k > o.highestKey;
+                }
+            if (folds < bestFolds || (folds == bestFolds && distance < bestDistance))
+            {
+                best = s;
+                bestFolds = folds;
+                bestDistance = distance;
+            }
+        }
+        shift += best;
     }
-    const bool fold = o.highestKey - o.lowestKey >= 11;
     for (auto& m : out)
     {
         int key = m.key + shift;
@@ -98,14 +152,6 @@ static void shape (std::vector<MidiNote>& out, const MidiExportOptions& o)
         while (fold && key > o.highestKey) key -= 12;
         m.key = std::clamp (key, 0, 127);
     }
-
-    if (o.legatoGapSeconds > 0.0)
-        for (size_t i = 0; i + 1 < out.size(); ++i)
-        {
-            const double gap = out[i + 1].start - out[i].end;
-            if (gap > 0.0 && gap < o.legatoGapSeconds)
-                out[i].end = out[i + 1].start;
-        }
 }
 
 std::vector<MidiNote> notesToMidi (const PitchTrack& track, const NoteList& notes, int64_t numSamples, const MidiExportOptions& o)
@@ -164,9 +210,10 @@ std::vector<MidiNote> notesToMidi (const PitchTrack& track, const NoteList& note
     }
 
     std::sort (out.begin(), out.end(), [] (const MidiNote& l, const MidiNote& r) { return l.start < r.start; });
+    shapeTiming (out, o);
     if (musical)
         quantise (out, o);
-    shape (out, o);
+    shapeKeys (out, o);
     return out;
 }
 

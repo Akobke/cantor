@@ -135,7 +135,7 @@ Last review: Sprint 3 (2026-12-20).
 | Onset/offset, legato/staccato, vibrato, bends, slides, confidence | — | Implemented (offline analysis) | AnalysisTests | Not streaming | M7 BL-346 | — |
 | MIDI preview and instrument audition | — | Verified (built-in synth) | MidiTests, qa_plugin_integration | Simple synth only; no MIDI out to an instrument | Sprint 4 BL-343 | Sprint 4 |
 | Edit MIDI before export; tempo preserved | — | Not Started | — | — | M7 BL-347 | — |
-| Hum-to-Bass, Whistle-to-MIDI | — | Not Started | — | — | M7 BL-348 | — |
+| Hum-to-Bass (BL-348); Whistle-to-MIDI (BL-358) | — | Hum-to-Bass: see below; Whistle: Not Started | — | — | M7 BL-348, BL-358 | — |
 | Rhythm-to-MIDI | — | Not Started | — | — | M10 BL-349 | — |
 | Multi-take MIDI generation | — | Not Started | — | — | M7 BL-350 | — |
 | Harmony generation, chord suggestions | — | Not Started | — | — | M10 BL-351, 441 | — |
