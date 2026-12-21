@@ -171,3 +171,13 @@ target_link_libraries(qa_timing PRIVATE
     juce::juce_recommended_warning_flags)
 add_test(NAME qa_timing COMMAND qa_timing)
 set_tests_properties(qa_timing PROPERTIES TIMEOUT 600)
+
+# QA, Sprint 3 missed words (D-011): breath/noise, rate and alignment, absorbed notes, edge inputs. Core only.
+# qa_detection_defects: regression guards for the D-011 defects QA found (fixed).
+add_executable(qa_detection tests/qa_detection.cpp)
+target_link_libraries(qa_detection PRIVATE cantor_core)
+target_include_directories(qa_detection PRIVATE tests)
+add_test(NAME qa_detection COMMAND qa_detection)
+set_tests_properties(qa_detection PROPERTIES TIMEOUT 600)
+add_test(NAME qa_detection_defects COMMAND qa_detection defect)
+set_tests_properties(qa_detection_defects PROPERTIES TIMEOUT 600)

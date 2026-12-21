@@ -157,6 +157,40 @@ void NoteSegmenter::rejectUnclear (PitchTrack& track, NoteList& notes) const
         return true;
     };
 
+    // A slide is short, meets the note's pitch where they join, and moves smoothly; breath jitters,
+    // and an unrelated sound sits at another pitch.
+    auto slidesInto = [&] (const Note& part, const Note& note, bool before)
+    {
+        if ((double) (part.end - part.start) > params.slideMaxSeconds * track.sampleRate)
+            return false;
+        std::vector<double> midi;
+        const auto a = (size_t) std::max<int64_t> (0, (part.start + track.hop - 1) / track.hop);
+        const auto b = std::min (track.frames.size(), (size_t) ((part.end + track.hop - 1) / track.hop));
+        for (size_t i = a; i < b; ++i)
+            if (track.isVoiced (i))
+                midi.push_back (track.midi (i));
+        if (midi.size() < 3)
+            return false;
+        // Pitch at the join: the part's voiced frames nearest the note, against the note's own.
+        const size_t edge = std::min<size_t> (4, midi.size());
+        std::vector<double> partEdge (before ? midi.end() - (ptrdiff_t) edge : midi.begin(), before ? midi.end() : midi.begin() + (ptrdiff_t) edge);
+        std::vector<double> noteEdge;
+        const auto na = (size_t) std::max<int64_t> (0, (note.start + track.hop - 1) / track.hop);
+        const auto nb = std::min (track.frames.size(), (size_t) ((note.end + track.hop - 1) / track.hop));
+        if (before) { for (size_t i = na; i < nb && noteEdge.size() < 4; ++i) if (track.isVoiced (i)) noteEdge.push_back (track.midi (i)); }
+        else { for (size_t i = nb; i-- > na && noteEdge.size() < 4;) if (track.isVoiced (i)) noteEdge.push_back (track.midi (i)); }
+        if (noteEdge.empty())
+            return false;
+        const double join = std::abs (median (partEdge) - median (noteEdge));
+        const double centre = std::abs (median (midi) - note.originalPitch);
+        std::vector<double> bends;
+        for (size_t i = 2; i < midi.size(); ++i)
+            bends.push_back (100.0 * std::abs (midi[i] - 2.0 * midi[i - 1] + midi[i - 2]));
+        auto p80 = bends.begin() + (ptrdiff_t) (bends.size() * 8 / 10);
+        std::nth_element (bends.begin(), p80, bends.end());
+        return join <= params.slideJoinSemitones && centre <= params.slideRangeSemitones && *p80 <= params.slideBendCents;
+    };
+
     std::vector<char> rejected (notes.size());
     for (size_t i = 0; i < notes.size(); ++i)
         rejected[i] = unclear (notes[i]);
@@ -170,12 +204,12 @@ void NoteSegmenter::rejectUnclear (PitchTrack& track, NoteList& notes) const
             continue;
         }
         // A rough part joined to a clear note is a slide into or out of that word: it joins it.
-        if (i + 1 < notes.size() && ! rejected[i + 1] && notes[i + 1].start == notes[i].end)
+        if (i + 1 < notes.size() && ! rejected[i + 1] && notes[i + 1].start == notes[i].end && slidesInto (notes[i], notes[i + 1], true))
         {
             notes[i + 1].start = notes[i].start;
             continue;
         }
-        if (i > 0 && ! rejected[i - 1] && kept.back().end == notes[i].start)
+        if (i > 0 && ! rejected[i - 1] && kept.back().end == notes[i].start && slidesInto (notes[i], kept.back(), false))
         {
             kept.back().end = notes[i].end;
             continue;

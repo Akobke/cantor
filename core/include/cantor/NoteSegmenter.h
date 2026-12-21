@@ -31,6 +31,13 @@ public:
         // around them (the average follows glides and vibrato).
         double smoothStepCents = 13.0;
         double smoothMinSeconds = 0.1;
+        // An unclear part joined to a clear note is added to it when it is a slide into or out of the
+        // note: at most this long, meeting the note's pitch at the join, centred near it, and smooth
+        // (80 % of its frame-to-frame bends stay under slideBendCents; breath jitters).
+        double slideMaxSeconds = 0.15;
+        double slideJoinSemitones = 2.0;
+        double slideRangeSemitones = 7.0;
+        double slideBendCents = 100.0;
     };
 
     NoteSegmenter() = default;

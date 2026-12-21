@@ -76,7 +76,10 @@ against, is quiet. So:
   clear-voice level (90th percentile of frames with aperiodicity < 0.15), ramping back over 6 dB.
   A frame counts as loud only if its neighbours ±10 ms are too, so frames straddling a hard onset
   do not start a note early. Pitch candidates are kept up to aperiodicity 0.8 (was 0.6).
-- A note rejected as unclear that directly joins a clear note is added to it instead of dropped.
+- A note rejected as unclear that directly joins a clear note is added to it instead of dropped,
+  only if it is a slide: at most 150 ms, within 2 st of the note at the join, centred within 7 st,
+  and 80 % of frame-to-frame bends under 100 cents. (QA: without this, parts 20+ st away were
+  absorbed and dragged by drift correction, and loud breath was absorbed and shifted.)
 Corpus (14 files + 2 user vocals): voice-like audio without a note 17.9 % → 10.9 %; user's vocal
 110 → 10 blocks of 1183; breath-in FX still 1 note. Cost: consonant audio inside notes 21 % → 31 %
 (notes reach a little further into consonants; unvoiced frames there are copied, not shifted).
