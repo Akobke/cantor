@@ -1,11 +1,9 @@
 name: Build
 
-# Cost (private repo: macOS minutes bill 10x, Windows 2x):
-# - push to main: Windows builds and runs every test (it is the platform not tested before a push);
-#   macOS only builds the plug-ins (the full suite runs locally on macOS before every push:
-#   tools/test_local.sh). Docs-only pushes do not run.
-# - weekly and on demand (Actions > Build > Run workflow, "macOS tests"): macOS tests too.
-# - Compiler caches (ccache / sccache) keep JUCE from being recompiled on every run.
+# The repo is public (2026-12-21), so standard runners cost nothing: every push to main builds and tests on
+# macOS and Windows. Docs-only pushes do not run. If it goes private again, set MACOS_TESTS_ON_PUSH to false
+# (macOS minutes bill 10x): macOS then only builds the plug-ins on push and tests weekly / on demand.
+# Compiler caches (ccache / sccache) keep JUCE from being recompiled on every run.
 
 on:
   push:
@@ -47,7 +45,8 @@ jobs:
             plugins: Cantor_VST3 Cantor_Standalone
 
     env:
-      RUN_TESTS: ${{ matrix.name == 'Windows' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.macos_tests) }}
+      MACOS_TESTS_ON_PUSH: true
+      RUN_TESTS: ${{ matrix.name == 'Windows' || github.event_name == 'push' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.macos_tests) }}
 
     steps:
       - uses: actions/checkout@v4

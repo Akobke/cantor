@@ -58,7 +58,7 @@ Timing (Sprint 3): `cantor_tests` (TimingTests.cpp) and QA's `qa_timing` (core +
 
 ## CI cost policy (2026-12-21, after the private repo ran out of Actions minutes)
 - Before every push to main: `tools/test_local.sh` (full build + all CTest groups on macOS, ~2 min tests).
-- Push to main: Windows builds and runs every test; macOS builds the plug-ins only. Docs-only pushes skip CI.
+- Push to main: macOS and Windows build and run every test (public repo: free). Docs-only pushes skip CI.
 - Weekly (Monday 06:00 UTC) and on demand (Actions > Build > Run workflow): macOS tests too.
 - ccache/sccache keep JUCE compiled between runs; the four QA apps link `cantor_plugin_testable`
   (JUCE + plug-in sources compiled once) instead of compiling them four times.
