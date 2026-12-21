@@ -639,16 +639,19 @@ TEST ("dest: read-only folder, a file as the parent, a folder as the destination
 {
     Head head;
     auto p = loaded (head, 44100.0, wavOf (melody (44100.0, 3.0), 44100.0, "d3b.wav"));
+    juce::String e;
+#if ! defined (_WIN32) // Windows has no read-only folders (the attribute does not stop writes)
     const auto ro = scratch().getChildFile ("ro");
     ro.createDirectory();
     chmod (ro.getFullPathName().toRawUTF8(), 0555);
-    auto e = exportNow (*p, ro.getChildFile ("x.wav"));
+    e = exportNow (*p, ro.getChildFile ("x.wav"));
     std::printf ("    read-only folder: '%s'\n", e.toRawUTF8());
     CHECK (e.isNotEmpty() && ro.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0);
     e = exportNow (*p, ro.getChildFile ("missing/x.wav"));
     std::printf ("    missing folder inside a read-only one: '%s'\n", e.toRawUTF8());
     CHECK (e.isNotEmpty());
     chmod (ro.getFullPathName().toRawUTF8(), 0755);
+#endif
 
     const auto notDir = scratch().getChildFile ("plain.txt");
     notDir.replaceWithText ("x");
@@ -924,7 +927,9 @@ int main (int argc, char** argv)
         std::fflush (stdout);
         ++run;
     }
+#if ! defined (_WIN32)
     chmod (scratch().getChildFile ("ro").getFullPathName().toRawUTF8(), 0755);
+#endif
     scratch().deleteRecursively();
     std::printf ("%d tests, %d failed checks\n", run, cantor_test::failures());
     return cantor_test::failures() == 0 && run > 0 ? 0 : 1;
