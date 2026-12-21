@@ -14,8 +14,12 @@ public:
 
     /** Call when the processor's take or notes changed. */
     void refresh();
-    /** Call regularly: repaints only when the playhead moved. */
+    /** Call regularly: repaints only when the playhead moved or the live recording view changed. */
     void updatePlayhead();
+    /** True while the recording in progress is shown (BL-344); editing is off meanwhile. */
+    bool isShowingLive() const { return liveShown; }
+    /** The note being sung, e.g. "A3 +12 ct", or empty. */
+    juce::String liveReadout() const;
 
     /** Selected notes, or every note when nothing is selected. */
     std::vector<uint32_t> targetIds() const;
@@ -52,6 +56,14 @@ private:
     void paintCurves (juce::Graphics&);
     void paintNotes (juce::Graphics&);
     void paintRulerAndKeyboard (juce::Graphics&);
+    void paintLive (juce::Graphics&);
+    void followLive();
+
+    LiveCapture live;
+    bool liveShown = false, liveCentrePending = false;
+    const TakeData* takeBeforeLive = nullptr;
+    double liveEndedAt = 0.0; // ms counter when recording stopped; 0 while recording
+    double savedViewStart = 0.0;
 
     CantorAudioProcessor& processor;
     const TakeData* shownTake = nullptr;

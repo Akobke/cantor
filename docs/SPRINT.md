@@ -191,3 +191,14 @@ QA on 45af837 + 121c709: accept both. P3 fixed: a dropped take bumps takeSerial 
 no longer plays ~60 ms after a restore); ended-recording flush and load/restore numbering share
 `orderLock` (theoretical race). QA suite qa_midi 39 tests + defects guard; ctest 24/24.
 **BL-340, 342, 343 done (QA-verified). BL-341 drag: needs the user's check in Live.**
+
+# Sprint 5 — M7 live Hum-to-MIDI (started 2026-12-21; user: "don't wait to start the next sprint")
+
+| ID | Story | Acceptance | Status |
+|---|---|---|---|
+| BL-344 | Live pitch while Transfer records: pitch line, provisional notes, current note readout | Pitch shown ≤ 30 ms after the voice (algorithm), agrees with the offline analysis, independent of block size; nothing new on the audio thread; editing off while recording; the analysed take replaces the live view without the old take flashing back; QA verifies | review |
+| BL-353 | Bend range 2 / 12 / 24 st for MIDI export and preview | RPN 0 carries the range; bends scale with it; saved with the project; older projects load as 2 st | review |
+
+Dev notes: `cantor_cli live <files>` compares live with offline per clip; `cantor_cli hash <files>`
+hashes the full analysis (refactor guard). Tests: LivePitchTests (6), "ui: live pitch while Transfer
+records" (with snapshots), "integration: MIDI bend range". ctest 24/24.

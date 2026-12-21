@@ -149,6 +149,7 @@ void TakeEngine::beginCapture()
     {
         std::lock_guard<std::mutex> l (captureLock);
         captureFifo.reset();
+        ++captureEpoch; // the worker drops anything left of an earlier recording before draining this one
     }
     capturing.store (true);
     setStatus ("Transfer: recording...");
@@ -360,13 +361,66 @@ void TakeEngine::conformToRate()
 void TakeEngine::drainCapture()
 {
     std::lock_guard<std::mutex> l (captureLock);
+    if (const auto epoch = captureEpoch.load(); epoch != drainedEpoch)
+    {
+        // A new recording: whatever is left belongs to one that was replaced before it was taken.
+        drainedEpoch = epoch;
+        captureBuffer.clear();
+        liveTracker = std::make_unique<cantor::LivePitchTracker> (sampleRate.load());
+        const std::lock_guard<std::mutex> v (liveLock);
+        live = {};
+        live.recording = epoch;
+        live.sampleRate = liveTracker->getSampleRate();
+        live.hop = liveTracker->getHop();
+        live.version = ++liveSerial;
+    }
     const int ready = captureFifo.getNumReady();
     if (ready <= 0)
         return;
 
     const auto scope = captureFifo.read (ready);
+    const auto before = captureBuffer.size();
     captureBuffer.insert (captureBuffer.end(), captureRing.data() + scope.startIndex1, captureRing.data() + scope.startIndex1 + scope.blockSize1);
     captureBuffer.insert (captureBuffer.end(), captureRing.data() + scope.startIndex2, captureRing.data() + scope.startIndex2 + scope.blockSize2);
+    feedLive (captureBuffer.data() + before, captureBuffer.size() - before);
+}
+
+void TakeEngine::feedLive (const float* samples, size_t count)
+{
+    if (liveTracker == nullptr || count == 0)
+        return;
+    const auto finalsBefore = liveTracker->finalFrames().size();
+    liveTracker->push (samples, (int) count);
+    auto provisional = liveTracker->provisionalFrames();
+    auto notes = liveTracker->notes();
+    const auto& finals = liveTracker->finalFrames();
+
+    const std::lock_guard<std::mutex> l (liveLock);
+    live.finalFrames.insert (live.finalFrames.end(), finals.begin() + (ptrdiff_t) finalsBefore, finals.end());
+    live.provisionalFrames = std::move (provisional);
+    live.notes = std::move (notes);
+    live.samples = liveTracker->samplesPushed();
+    live.version = ++liveSerial;
+}
+
+bool TakeEngine::updateLiveCapture (LiveCapture& view) const
+{
+    const std::lock_guard<std::mutex> l (liveLock);
+    if (view.version == live.version && view.recording == live.recording)
+        return false;
+    if (view.recording != live.recording || view.finalFrames.size() > live.finalFrames.size())
+    {
+        view = live;
+        return true;
+    }
+    view.finalFrames.insert (view.finalFrames.end(), live.finalFrames.begin() + (ptrdiff_t) view.finalFrames.size(), live.finalFrames.end());
+    view.sampleRate = live.sampleRate;
+    view.hop = live.hop;
+    view.samples = live.samples;
+    view.version = live.version;
+    view.provisionalFrames = live.provisionalFrames;
+    view.notes = live.notes;
+    return true;
 }
 
 void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timelineStart, juce::File file,

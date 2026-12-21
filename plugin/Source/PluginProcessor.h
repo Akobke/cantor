@@ -61,6 +61,10 @@ public:
     void setTransferArmed (bool armed);
     bool isTransferArmed() const { return transferArmed.load(); }
     bool isCapturing() const { return capturing.load(); }
+    /** The live pitch of the recording in progress (BL-344); see TakeEngine::updateLiveCapture. */
+    bool updateLiveCapture (LiveCapture& view) const { return engine.updateLiveCapture (view); }
+    /** A recording, load or render is being processed on the worker. */
+    bool isEngineBusy() const { return engine.isBusy(); }
     void loadAudioFile (const juce::File& file);
 
     void setPreviewPlaying (bool shouldPlay);
@@ -80,6 +84,9 @@ public:
     void setMidiPreview (bool on, bool musical);
     bool isMidiPreview() const { return midiPreviewOn.load(); }
     bool isMidiPreviewMusical() const { return midiPreviewMusical; }
+    /** Pitch-bend range written to exported MIDI (RPN 0) and used by the preview: 2, 12 or 24 st (BL-353). Saved with the project. */
+    void setMidiBendRange (int semitones);
+    int getMidiBendRange() const { return midiBendRange.load(); }
     /** Message thread (the processor's timer calls it while on): queues a re-render on the preview
         thread when the take, notes, mode, tempo or scale changed. waitForMidiPreview: tests only. */
     void updateMidiPreview();
@@ -108,15 +115,18 @@ private:
         bool musical = false;
         double bpm = 0.0;
         uint32_t scale = 0;
+        int bendRange = 2;
         bool operator== (const MidiPreviewKey& o) const
         {
-            return take == o.take && takeSerial == o.takeSerial && notes == o.notes && musical == o.musical && bpm == o.bpm && scale == o.scale;
+            return take == o.take && takeSerial == o.takeSerial && notes == o.notes && musical == o.musical && bpm == o.bpm && scale == o.scale
+                && bendRange == o.bendRange;
         }
     };
     Published<MidiPreviewBuffer> midiPreview; // published only by the preview thread; declared first so it outlives the thread
     class MidiPreviewThread;
     std::unique_ptr<MidiPreviewThread> midiPreviewThread;
     std::atomic<bool> midiPreviewOn { false };
+    std::atomic<int> midiBendRange { 2 };
     std::atomic<uint64_t> takeSerial { 0 };   // bumped whenever `take` changes (load, transfer, rate change, restore)
     bool midiPreviewMusical = false;
     MidiPreviewKey midiPreviewKey;

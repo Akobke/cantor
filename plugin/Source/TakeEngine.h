@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 
+#include "cantor/LivePitch.h"
 #include "cantor/Resynth.h"
 
 #include <atomic>
@@ -28,6 +29,20 @@ struct RenderedTake
     int64_t timelineStart = 0;
 };
 
+/** What the recording sounds like so far (BL-344): pitch per frame and provisional notes, from the
+    streaming tracker on the worker. Final frames never change; provisional ones follow them. */
+struct LiveCapture
+{
+    uint64_t recording = 0;           // changes with every new recording
+    uint64_t version = 0;             // changes with every update
+    double sampleRate = 44100.0;
+    int hop = 1;
+    int64_t samples = 0;              // recorded so far
+    std::vector<float> finalFrames;   // MIDI per frame, 0 = unvoiced
+    std::vector<float> provisionalFrames;
+    std::vector<cantor::LivePitchTracker::Note> notes;
+};
+
 /** Owns the worker thread that drains captured audio, analyses takes and renders edits
     (ARCHITECTURE: threading model). The audio thread only touches pushCapture() and
     acquire()/release(), which never lock or allocate. */
@@ -49,6 +64,9 @@ public:
 
     // ---- message thread ------------------------------------------------------
     void beginCapture();
+    /** Brings `view` up to date with the recording in progress (or the last one); copies only what
+        is new when `view` already holds this recording. False when nothing changed. Any thread. */
+    bool updateLiveCapture (LiveCapture& view) const;
     /** Takes the captured audio as a new take starting at `timelineStart`. */
     void finishCapture (int64_t timelineStart, uint64_t generation);
     /** Reads an audio file on the worker. With `notes` the edit list is restored instead of
@@ -97,6 +115,15 @@ private:
     std::vector<float> captureRing;
     std::vector<float> captureBuffer; // worker only
     std::atomic<bool> capturing { false };
+    std::atomic<uint64_t> captureEpoch { 0 };   // bumped by beginCapture: a new recording
+    uint64_t drainedEpoch = 0;                  // worker only: recording captureBuffer belongs to
+
+    // Live pitch of the recording (worker feeds it while draining).
+    std::unique_ptr<cantor::LivePitchTracker> liveTracker; // worker only
+    mutable std::mutex liveLock;
+    LiveCapture live;      // guarded by liveLock
+    uint64_t liveSerial = 0;  // guarded by liveLock
+    void feedLive (const float* samples, size_t count);
 
     // Jobs (message thread -> worker).
     struct Job

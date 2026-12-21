@@ -1863,3 +1863,75 @@ TEST ("integration: restore or load right after a recording ends wins over the r
     }
     file.deleteFile();
 }
+
+// Bend range choice (BL-353): written as RPN 0 and used to scale the bends; saved with the project.
+TEST ("integration: MIDI bend range 2 / 12 / 24 st in the file and the project")
+{
+    const auto file = melodyFile (3.0, 0.0);
+    const auto state = projectWith (file, 1.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    restore (p, state);
+    settle (p, 44100.0);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+
+    struct Read { int range = -1; std::vector<int> bends; };
+    auto read = [] (const std::vector<uint8_t>& bytes)
+    {
+        Read r;
+        juce::MemoryInputStream in (bytes.data(), bytes.size(), false);
+        juce::MidiFile mf;
+        if (! mf.readFrom (in)) return r;
+        const auto* track = mf.getTrack (0);
+        bool rpnZero = false;
+        for (const auto* e : *track)
+        {
+            const auto& m = e->message;
+            if (m.isController() && m.getControllerNumber() == 101) rpnZero = m.getControllerValue() == 0;
+            if (m.isController() && m.getControllerNumber() == 6 && rpnZero) r.range = m.getControllerValue();
+            if (m.isPitchWheel()) r.bends.push_back (m.getPitchWheelValue() - 8192);
+        }
+        return r;
+    };
+
+    CHECK (p.getMidiBendRange() == 2);
+    const auto two = read (p.exportMidi (false));
+    p.setMidiBendRange (12);
+    const auto twelve = read (p.exportMidi (false));
+    p.setMidiBendRange (24);
+    const auto twentyFour = read (p.exportMidi (false));
+    CHECK_MSG (two.range == 2 && twelve.range == 12 && twentyFour.range == 24, "RPN ranges %d %d %d", two.range, twelve.range, twentyFour.range);
+    // Same bend points, scaled by the range; bends past 2 st clip at 2 st but not at 12 st.
+    CHECK (! two.bends.empty() && two.bends.size() == twelve.bends.size() && two.bends.size() == twentyFour.bends.size());
+    int worst = 0, clippedAt2 = 0, clippedAt12 = 0;
+    for (size_t i = 0; i < std::min (two.bends.size(), twelve.bends.size()); ++i)
+    {
+        const bool clipped = std::abs (two.bends[i]) >= 8191;
+        clippedAt2 += clipped;
+        clippedAt12 += std::abs (twelve.bends[i]) >= 8191;
+        if (! clipped)
+            worst = std::max (worst, std::abs (two.bends[i] - twelve.bends[i] * 6));
+        else
+            CHECK_MSG (std::abs (twelve.bends[i]) * 6 > 8191, "a clipped 2 st bend is not wider at 12 st");
+    }
+    CHECK_MSG (worst <= 6, "bend values do not scale with the range (worst %d)", worst);
+    CHECK_MSG (clippedAt12 == 0, "%d bends clip at 12 st (%d at 2 st)", clippedAt12, clippedAt2);
+    std::printf ("    %zu bend events; %d clip at 2 st, %d at 12 st\n", two.bends.size(), clippedAt2, clippedAt12);
+
+    // Odd values snap to a supported range; the choice is saved and restored with the project.
+    p.setMidiBendRange (5);
+    CHECK (p.getMidiBendRange() == 2);
+    p.setMidiBendRange (12);
+    const auto saved = save (p);
+    Proc q;
+    FakeHead qhead;
+    setup (q, qhead, 44100.0, 1, 512);
+    restore (q, saved);
+    settle (q, 44100.0);
+    CHECK (q.getMidiBendRange() == 12);
+    restore (q, state); // an older project without the setting: 2 st
+    CHECK (q.getMidiBendRange() == 2);
+    rememberTake (p);
+    file.deleteFile();
+}

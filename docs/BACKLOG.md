@@ -192,7 +192,7 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-341 | MIDI drag-and-drop from the editor into the DAW (temp .mid file) | P1 | S | review (needs a manual drag check in Live) | 340 |
 | BL-342 | Interpretation modes: Faithful (raw), Musical (key + tempo quantise with strength); Creative later | P1 | M | done | 340,280,284 |
 | BL-343 | MIDI preview: built-in simple synth audition; option to send MIDI out to an instrument | P2 | M | done | 340 |
-| BL-344 | Live capture: mic/track input, low-latency (≤ 30 ms) f0 + streaming segmentation, live pitch display | P1 | L | todo | 010 |
+| BL-344 | Live capture: mic/track input, low-latency (≤ 30 ms) f0 + streaming segmentation, live pitch display | P1 | L | review | 010 |
 | BL-345 | Input sensitivity, monitoring, record/playback of takes; multiple takes per session | P1 | M | todo | 344,048 |
 | BL-346 | Melody interpretation: onset/offset, legato/staccato, vibrato, bends, slides, confidence; reject or fix false notes | P1 | M | todo | 344 |
 | BL-347 | Edit MIDI before export (reuses note editor), tempo/time-signature preserved | P2 | M | todo | 340 |
@@ -201,7 +201,7 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-350 | Multi-take MIDI: compare takes, pick or merge best notes (with BL-445) | P2 | M | todo | 345 |
 | BL-351 | Creative mode: melodic variations, harmonies, chord suggestions from the melody | P3 | L | todo | 342,283 |
 | BL-352 | Standalone Hum-to-MIDI app mode (mic input, export) | P2 | M | todo | 344 |
-| BL-353 | Bend range choice for MIDI export (2 / 12 / 24 st): with 2 st, 0.4–5.7 % of bends on the corpus clip at scoops/slides wider than 2 st (QA design note) | P2 | S | todo | 340 |
+| BL-353 | Bend range choice for MIDI export (2 / 12 / 24 st): with 2 st, 0.4–5.7 % of bends on the corpus clip at scoops/slides wider than 2 st (QA design note) | P2 | S | review | 340 |
 
 ## E18 Professional workflow (§13.9) — M6
 | ID | Story | Pri | Size | Status | Deps |

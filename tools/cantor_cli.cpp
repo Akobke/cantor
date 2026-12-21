@@ -10,6 +10,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include "cantor/MidiExport.h"
+#include "cantor/LivePitch.h"
 #include "cantor/PitchDetector.h"
 #include "cantor/Resynth.h"
 
@@ -116,6 +117,60 @@ namespace
                      in.getFileName().toRawUTF8(), (double) a.mono.size() / a.sampleRate, a.sampleRate, seconds (t),
                      an.notes.size(), 100.0 * (double) voiced / (double) std::max<size_t> (1, an.track.frames.size()));
         printNotes (an.notes, a.sampleRate);
+        return 0;
+    }
+
+    /** Hash of the full analysis (every frame's f0/confidence/rms and every note): a refactor of the
+        analysis must leave it unchanged. */
+    int hashCommand (const juce::StringArray& files)
+    {
+        for (const auto& name : files)
+        {
+            auto a = readMono (juce::File (name));
+            if (a.mono.empty()) { std::printf ("unreadable %s\n", name.toRawUTF8()); continue; }
+            const auto an = cantor::analyse (a.mono.data(), (int64_t) a.mono.size(), a.sampleRate);
+            uint64_t h = 1469598103934665603ull;
+            auto mix = [&h] (const void* p, size_t n) { auto* c = (const unsigned char*) p; for (size_t k = 0; k < n; ++k) { h ^= c[k]; h *= 1099511628211ull; } };
+            for (const auto& f : an.track.frames) { mix (&f.f0, sizeof f.f0); mix (&f.confidence, sizeof f.confidence); mix (&f.rms, sizeof f.rms); }
+            for (const auto& n : an.notes) { mix (&n.start, sizeof n.start); mix (&n.end, sizeof n.end); mix (&n.originalPitch, sizeof n.originalPitch); }
+            std::printf ("%016llx %4zu notes %s\n", (unsigned long long) h, an.notes.size(), juce::File (name).getFileName().toRawUTF8());
+        }
+        return 0;
+    }
+
+    /** Streams each file through LivePitchTracker in random block sizes and compares it with the
+        offline analysis: voicing agreement, pitch agreement, note counts, speed. */
+    int liveCommand (const juce::StringArray& files)
+    {
+        for (const auto& name : files)
+        {
+            auto a = readMono (juce::File (name));
+            if (a.mono.empty()) { std::printf ("unreadable %s\n", name.toRawUTF8()); continue; }
+            const auto an = cantor::analyse (a.mono.data(), (int64_t) a.mono.size(), a.sampleRate);
+            cantor::LivePitchTracker live (a.sampleRate);
+            juce::Random rng (1);
+            const auto t = std::chrono::steady_clock::now();
+            for (size_t i = 0; i < a.mono.size();)
+            {
+                const int n = std::min ((int) (a.mono.size() - i), 1 + rng.nextInt (1024));
+                live.push (a.mono.data() + i, n);
+                i += (size_t) n;
+            }
+            const double took = seconds (t);
+            const auto& fin = live.finalFrames();
+            size_t both = 0, close = 0, offOnly = 0, liveOnly = 0, n = std::min (fin.size(), an.track.frames.size());
+            for (size_t i = 0; i < n; ++i)
+            {
+                const bool v0 = an.track.isVoiced (i), v1 = fin[i] > 0.0f;
+                if (v0 && v1) { ++both; close += std::abs (an.track.midi (i) - fin[i]) < 0.1; }
+                else if (v0) ++offOnly;
+                else if (v1) ++liveOnly;
+            }
+            const auto voiced = std::max<size_t> (1, both + offOnly);
+            std::printf ("%-60.60s voiced: both %5.1f%% offline-only %4.1f%% live-only %4.1f%% | pitch within 0.1 st %5.1f%% | notes %3zu live / %3zu offline | %.0fx realtime\n",
+                         juce::File (name).getFileName().toRawUTF8(), 100.0 * both / voiced, 100.0 * offOnly / voiced, 100.0 * liveOnly / voiced,
+                         100.0 * close / std::max<size_t> (1, both), live.notes().size(), an.notes.size(), (double) a.mono.size() / a.sampleRate / took);
+        }
         return 0;
     }
 
@@ -295,6 +350,16 @@ int main (int argc, char** argv)
         return renderCommand (juce::File (args[1]), juce::File (args[2]), args);
     if (args.size() >= 3 && args[0] == "midi")
         return midiCommand (juce::File (args[1]), juce::File (args[2]), args);
+    if (args.size() >= 2 && args[0] == "live")
+    {
+        args.remove (0);
+        return liveCommand (args);
+    }
+    if (args.size() >= 2 && args[0] == "hash")
+    {
+        args.remove (0);
+        return hashCommand (args);
+    }
     if (args.size() >= 2 && args[0] == "bench")
     {
         args.remove (0);

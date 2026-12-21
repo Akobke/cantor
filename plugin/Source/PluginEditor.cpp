@@ -87,19 +87,24 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &transferButton, &loadButton, &playButton, &undoButton, &redoButton,
                                                               &mergeButton, &muteButton, &correctButton, &correctStrength,
                                                               &keyLabel, &keyBox, &scaleBox, &strengthLabel, &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
-                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton })
+                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton, &bendRangeBox })
         addAndMakeVisible (c);
 
     // ---- Hum-to-MIDI export ----------------------------------------------------------------
     midiModeBox.addItemList ({ "Faithful", "Musical" }, 1);
     midiModeBox.setSelectedId (1, juce::dontSendNotification);
-    midiModeBox.setTooltip ("MIDI export. Faithful: keys nearest the sung pitch, pitch bend keeps every nuance (bend range 2 st). "
+    midiModeBox.setTooltip ("MIDI export. Faithful: keys nearest the sung pitch, pitch bend keeps every nuance (bend range as set next to Modulation). "
                             "Musical: keys snapped to the Key/Scale, timing quantised to 1/16 at the host tempo, bend keeps only vibrato and slides.");
     hearMidiButton.setClickingTogglesState (true);
     hearMidiButton.setTooltip ("Play the MIDI on a simple built-in synth instead of the vocal (with the host or Play), to check the export by ear.");
     hearMidiButton.onClick = midiModeBox.onChange = [this] { audioProcessor.setMidiPreview (hearMidiButton.getToggleState(), midiModeBox.getSelectedId() == 2); };
     hearMidiButton.setToggleState (audioProcessor.isMidiPreview(), juce::dontSendNotification);
     midiModeBox.setSelectedId (audioProcessor.isMidiPreviewMusical() ? 2 : 1, juce::dontSendNotification);
+    bendRangeBox.addItemList ({ "Bend 2 st", "Bend 12 st", "Bend 24 st" }, 1);
+    bendRangeBox.setSelectedId (audioProcessor.getMidiBendRange() == 24 ? 3 : audioProcessor.getMidiBendRange() == 12 ? 2 : 1, juce::dontSendNotification);
+    bendRangeBox.setTooltip ("Pitch-bend range of the exported MIDI. Set your synth to the same range. 2 st suits most synths; "
+                             "12 or 24 st keeps wide scoops and slides that 2 st cuts off.");
+    bendRangeBox.onChange = [this] { audioProcessor.setMidiBendRange (bendRangeBox.getSelectedId() == 3 ? 24 : bendRangeBox.getSelectedId() == 2 ? 12 : 2); };
     exportMidiButton.setTooltip ("Save the notes as a MIDI file. Notes sit at their song position, so the file lines up when placed at the start of the song.");
     exportMidiButton.onClick = [this]
     {
@@ -258,6 +263,8 @@ void CantorAudioProcessorEditor::syncScaleBoxes()
     keyBox.setSelectedItemIndex (scale.root, juce::dontSendNotification);
     scaleBox.setSelectedItemIndex ((int) scale.type, juce::dontSendNotification);
     keyBox.setEnabled (scale.type == cantor::Scale::Type::major || scale.type == cantor::Scale::Type::minor);
+    const int bend = audioProcessor.getMidiBendRange();
+    bendRangeBox.setSelectedId (bend == 24 ? 3 : bend == 12 ? 2 : 1, juce::dontSendNotification);
 }
 
 void CantorAudioProcessorEditor::describeSelection()
@@ -352,7 +359,7 @@ void CantorAudioProcessorEditor::resized()
     statusLabel.setBounds (bar);
 
     bar = toolbar.reduced (0, 2);
-    const int sliderWidth = juce::jlimit (90, 160, (bar.getWidth() - 490) / 3);
+    const int sliderWidth = juce::jlimit (90, 160, (bar.getWidth() - 590) / 3);
     place (keyLabel, 32, 0);
     place (keyBox, 58);
     place (scaleBox, 100, 8);
@@ -362,7 +369,8 @@ void CantorAudioProcessorEditor::resized()
     place (driftLabel, 66, 0);
     place (driftSlider, sliderWidth, 8);
     place (modulationLabel, 72, 0);
-    place (modulationSlider, sliderWidth, 0);
+    place (modulationSlider, sliderWidth, 12);
+    place (bendRangeBox, 96, 0);
 
     noteEditor.setBounds (area);
 }

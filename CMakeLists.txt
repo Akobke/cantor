@@ -27,7 +27,8 @@ add_library(cantor_core STATIC
     core/src/PitchCurve.cpp
     core/src/Resynth.cpp
     core/src/MidiExport.cpp
-    core/src/MidiPreview.cpp)
+    core/src/MidiPreview.cpp
+    core/src/LivePitch.cpp)
 target_include_directories(cantor_core PUBLIC core/include)
 target_compile_options(cantor_core PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall -Wextra>)
 set_target_properties(cantor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -39,7 +40,8 @@ add_executable(cantor_tests
     tests/AnalysisTests.cpp
     tests/ResynthTests.cpp
     tests/TimingTests.cpp
-    tests/MidiTests.cpp)
+    tests/MidiTests.cpp
+    tests/LivePitchTests.cpp)
 target_link_libraries(cantor_tests PRIVATE cantor_core)
 target_include_directories(cantor_tests PRIVATE tests)
 add_test(NAME cantor_tests COMMAND cantor_tests)

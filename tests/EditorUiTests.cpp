@@ -386,3 +386,102 @@ TEST ("ui: snapshot of a real vocal (only with CANTOR_UI_VOCAL)")
     r.snapshot ("vocal");
     if (r.p.getTake() != nullptr) r.p.getTake()->file.deleteFile();
 }
+
+namespace
+{
+struct LiveHead : juce::AudioPlayHead
+{
+    bool playing = false;
+    juce::int64 pos = 0;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setIsPlaying (playing);
+        info.setTimeInSamples (pos);
+        return info;
+    }
+};
+
+/** Plays `x` (from `from` to `to`) into the processor in 512-sample blocks, pumping the message loop
+    in real time so the worker, the editor timer and painting run as in a host. */
+void playInto (CantorAudioProcessor& p, LiveHead& head, const std::vector<float>& x, size_t from, size_t to)
+{
+    const int block = 512;
+    juce::AudioBuffer<float> buffer (2, block);
+    juce::MidiBuffer midi;
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    for (size_t i = from; i < to; i += block)
+    {
+        const int n = (int) std::min<size_t> (block, to - i);
+        buffer.setSize (2, n, false, false, true);
+        for (int c = 0; c < 2; ++c)
+            for (int k = 0; k < n; ++k)
+                buffer.setSample (c, k, x[i + (size_t) k]);
+        head.playing = true;
+        head.pos = (juce::int64) i;
+        p.processBlock (buffer, midi);
+        // Keep pace with real time (the live view is meant to follow the voice).
+        const double due = t0 + 1000.0 * (double) (i + (size_t) n - from) / 44100.0;
+        const double wait = due - juce::Time::getMillisecondCounterHiRes();
+        if (wait > 1.0)
+            pumpMs ((int) wait);
+    }
+}
+}
+
+TEST ("ui: live pitch while Transfer records, then the analysed take (BL-344)")
+{
+    Rig r;
+    if (r.p.getNotes().size() != 4) { CHECK (false); return; }
+    const auto before = r.p.getNotes();
+    LiveHead head;
+    r.p.setPlayHead (&head);
+
+    // A new recording: 330 Hz (E4) then 392 Hz (G4), 0.6 s each.
+    const auto x = signals::voice (44100.0, 1.6, [] (double t) { return t < 0.1 || t > 1.5 ? 0.0 : (t < 0.8 ? 329.63 : 392.0); });
+    r.p.setTransferArmed (true);
+    playInto (r.p, head, x, 0, (size_t) (0.6 * 44100.0));
+    pumpMs (80);
+    r.snapshot ("live-1-first-note");
+    CHECK_MSG (r.roll->isShowingLive(), "live view not shown while recording");
+    CHECK_MSG (r.roll->liveReadout().startsWith ("E4"), "readout while singing E4: '%s'", r.roll->liveReadout().toRawUTF8());
+
+    // Editing is off while recording: a click and Delete change nothing.
+    r.click (r.editor->getLocalPoint (r.roll, r.roll->getLocalBounds().getCentre().toFloat()));
+    r.roll->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+    CHECK (r.p.getNotes() == before);
+
+    playInto (r.p, head, x, (size_t) (0.6 * 44100.0), (size_t) (1.2 * 44100.0));
+    pumpMs (80);
+    r.snapshot ("live-2-second-note");
+    CHECK_MSG (r.roll->liveReadout().startsWith ("G4"), "readout while singing G4: '%s'", r.roll->liveReadout().toRawUTF8());
+    LiveCapture view;
+    r.p.updateLiveCapture (view);
+    CHECK_MSG (view.notes.size() == 2 && std::abs (view.notes[0].midi - 64.0) < 0.2 && std::abs (view.notes[1].midi - 67.0) < 0.2 && view.notes[1].open,
+               "live notes: %zu", view.notes.size());
+    // The view keeps up with the input: within 30 ms of algorithm latency plus one worker pass and one block.
+    const double behind = (double) ((int64_t) (1.2 * 44100.0) - (int64_t) (view.finalFrames.size() + view.provisionalFrames.size()) * view.hop) / 44100.0;
+    CHECK_MSG (behind < 0.030 + 0.015 + 512.0 / 44100.0 + 0.08, "live pitch %.0f ms behind the input", 1000.0 * behind);
+
+    playInto (r.p, head, x, (size_t) (1.2 * 44100.0), x.size());
+    // Host stops: the recording is analysed and replaces the live view.
+    juce::AudioBuffer<float> silence (2, 512);
+    silence.clear();
+    juce::MidiBuffer midi;
+    head.playing = false;
+    r.p.processBlock (silence, midi);
+    const auto* old = r.p.getTake();
+    bool shownWhileAnalysing = true;
+    for (int waited = 0; waited < 15000 && r.p.getTake() == old; waited += 10)
+    {
+        pumpMs (10);
+        shownWhileAnalysing = shownWhileAnalysing && (r.p.getTake() != old || r.roll->isShowingLive());
+    }
+    CHECK_MSG (shownWhileAnalysing, "the old take came back while the recording was analysed");
+    CHECK (r.p.getTake() != old && r.p.getTake()->audio.size() >= x.size() - 1024);
+    pumpMs (100);
+    r.snapshot ("live-3-analysed");
+    CHECK (! r.roll->isShowingLive());
+    CHECK_MSG (r.p.getNotes().size() == 2, "analysed take has %zu notes", r.p.getNotes().size());
+    r.p.setPlayHead (nullptr);
+}

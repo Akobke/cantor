@@ -93,3 +93,15 @@ cents, drift, vibrato and slides. Musical: key = nearest in Key/Scale, start/end
 the host tempo (strength 1), bend keeps only expression around the note centre; notes squeezed by
 quantising end where the next begins. Time 0 = song start (take's timeline position), so a clip
 placed at the song start lines up with the vocal. Single tempo; tempo maps are BL-284.
+
+## D-013 Live pitch while recording: same detector, fixed-lag path, provisional notes (Sprint 5)
+The live view (BL-344) uses the offline YIN stage unchanged (`core/src/YinFrame.h`, shared; the
+analysis hash of 15 clips is identical after the move) and the same path costs, searched with a
+fixed-lag Viterbi: a frame is shown provisionally 2 hops + half a frame after its centre (26.7 ms at
+44.1 kHz) and fixed 60 ms + 25 ms (short-run/median clean-up) later; fixed frames never change.
+The loudness gate uses the clear-voice level heard so far, not the whole take's. Live notes use the
+segmenter's split rules and clarity test (trailing 120 ms mean instead of a centred one; no level-dip
+splits) and are drawn as outlines: when recording stops, the offline analysis replaces them, so the
+take, editing and MIDI export never depend on live results. Corpus (15 clips, random blocks): final
+frames within 0.1 st of offline on 98.2–100 % of voiced frames; note counts within −10 / +4 of offline
+except dip-split repeats; 120–190x realtime. Runs on the take worker, never the audio thread.

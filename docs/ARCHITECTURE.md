@@ -75,9 +75,9 @@ Gestures belong to the take they began on.
 - Plugin: `exportMidi()` / Export / Drag (message thread); Hear MIDI renders the synth on the message
   thread and hands it to the audio thread through `Published<RenderedTake>` (same lock-free scheme
   as the engine's render; the audio thread uses it instead of the vocal while on).
-- **Live capture (BL-344, planned):** the audio thread pushes input into the existing capture FIFO;
-  a streaming analyser on the worker runs the YIN candidate stage per hop as audio arrives and a
-  fixed-lag Viterbi (~60 ms look-ahead) so the live pitch line lags the voice by ≤ 30 ms of display
-  latency plus the lag. Live notes are provisional (drawn hollow) until the full offline analysis of
-  the take replaces them when recording stops; MIDI is exported from the final notes. Nothing
-  heavier than a FIFO write happens on the audio thread.
+- **Live capture (BL-344):** the audio thread pushes Transfer input into the capture FIFO as before;
+  the take worker drains it every 15 ms into the recording and a `cantor::LivePitchTracker` (same YIN
+  frames and costs as the offline detector, fixed-lag Viterbi, D-013). `TakeEngine::updateLiveCapture`
+  hands the editor only what is new (final frames append; provisional tail and notes are replaced).
+  A new recording bumps `captureEpoch`; the worker then drops leftovers of an earlier recording before
+  draining. The note editor draws the live view while capturing and until the analysed take arrives.

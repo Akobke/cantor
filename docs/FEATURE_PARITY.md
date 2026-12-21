@@ -128,9 +128,9 @@ Last review: Sprint 3 (2026-12-20).
 |---|---|---|---|---|---|---|
 | Vocal-to-MIDI from analysed audio | Audio-to-MIDI export | Verified | MidiTests, qa_plugin_integration | Single tempo; one channel | Sprint 4 BL-340 | Sprint 4 |
 | MIDI drag-and-drop to DAW | Drag MIDI | QA Testing | manual (Live) | Drag not automatable | Sprint 4 BL-341 | pending |
-| Pitch bend, velocity, expression data | — | Verified | MidiTests | Bend range fixed at 2 st; no CC expression yet | Sprint 4 BL-340 | Sprint 4 |
+| Pitch bend, velocity, expression data | — | Verified; bend range 2/12/24 st QA Testing | MidiTests, qa_plugin_integration | No CC expression yet | Sprint 4 BL-340, Sprint 5 BL-353 | Sprint 4 |
 | Faithful / Musical / Creative modes | — | Verified (Faithful, Musical) | MidiTests | Creative not started; grid fixed at 1/16 | Sprint 4 BL-342, M10 BL-351 | Sprint 4 |
-| Live mic capture, low latency, live display | — (differentiator) | Not Started | — | — | M7 BL-344 | — |
+| Live mic capture, low latency, live display | — (differentiator) | QA Testing | LivePitchTests, EditorUiTests | Through Transfer (the track input); live notes provisional, final notes from the offline analysis; no MIDI out while singing | Sprint 5 BL-344 | pending |
 | Sensitivity, monitoring, record/playback, takes | — | Not Started | — | — | M7 BL-345 | — |
 | Onset/offset, legato/staccato, vibrato, bends, slides, confidence | — | Implemented (offline analysis) | AnalysisTests | Not streaming | M7 BL-346 | — |
 | MIDI preview and instrument audition | — | Verified (built-in synth) | MidiTests, qa_plugin_integration | Simple synth only; no MIDI out to an instrument | Sprint 4 BL-343 | Sprint 4 |
@@ -193,5 +193,5 @@ Last review: Sprint 3 (2026-12-20).
 - **Parity with the reference for monophonic vocals (M5):** note insertion, copy/paste, transitions,
   freehand curves, amplitude/fades, sibilants/breath editing, per-note formants, quantise, export.
 - **Professional shell (M6):** no waveform, no bars/beats, fixed-size UI, one host tested.
-- **Differentiator (M7):** Hum-to-MIDI not started; offline vocal-to-MIDI export (BL-340) is the
-  cheapest first step because analysis already exists.
+- **Differentiator (M7):** export, preview (Sprint 4) and live pitch while recording (Sprint 5) done;
+  next: takes/monitoring (BL-345), Hum-to-Bass/Whistle presets (BL-348), standalone app (BL-352).

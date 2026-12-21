@@ -61,6 +61,45 @@ void NoteEditor::refresh()
 
 void NoteEditor::updatePlayhead()
 {
+    if (processor.isCapturing())
+    {
+        const bool starting = ! liveShown;
+        if (starting)
+        {
+            liveShown = liveCentrePending = true;
+            takeBeforeLive = processor.getTake();
+            savedViewStart = viewStart;
+            viewStart = 0.0;
+            live = {};
+        }
+        liveEndedAt = 0.0;
+        if (processor.updateLiveCapture (live) || starting)
+        {
+            followLive();
+            repaint();
+        }
+        return;
+    }
+    if (liveShown)
+    {
+        // Stopped: keep the live view until the analysed recording replaces it (refresh() then fits
+        // the view to it). If nothing arrives (nothing recorded, or replaced), go back after a while.
+        const auto nowMs = juce::Time::getMillisecondCounterHiRes();
+        if (liveEndedAt == 0.0)
+        {
+            liveEndedAt = nowMs;
+            repaint();
+        }
+        const bool arrived = processor.getTake() != takeBeforeLive;
+        if (arrived || (! processor.isEngineBusy() && nowMs - liveEndedAt > 1500.0) || nowMs - liveEndedAt > 60000.0)
+        {
+            liveShown = false;
+            if (! arrived)
+                viewStart = savedViewStart;
+            repaint();
+        }
+    }
+
     const auto position = processor.getPlayheadPosition();
     if (position == shownPlayhead)
         return;
@@ -143,12 +182,104 @@ const cantor::Note* NoteEditor::noteAt (juce::Point<float> p) const
 
 // ---- painting ----------------------------------------------------------------
 
+void NoteEditor::followLive()
+{
+    // Keep the newest pitch in view: scroll in time, and centre the pitch when it leaves the keyboard.
+    const double now = (double) live.samples / live.sampleRate;
+    const double visible = ((double) getWidth() - keyboardWidth) / pxPerSecond;
+    if (now > viewStart + visible * 0.85)
+        viewStart = now - visible * 0.6;
+    if (now < viewStart)
+        viewStart = std::max (0.0, now - visible * 0.6);
+
+    float latest = 0.0f;
+    for (auto it = live.provisionalFrames.rbegin(); it != live.provisionalFrames.rend() && latest <= 0.0f; ++it)
+        latest = *it;
+    for (size_t k = 0; k < std::min<size_t> (400, live.finalFrames.size()) && latest <= 0.0f; ++k)
+        latest = live.finalFrames[live.finalFrames.size() - 1 - k];
+    const double rows = ((double) getHeight() - rulerHeight) / pxPerSemitone;
+    if (latest > 0.0f && (liveCentrePending || latest > viewTop - 1.0 || latest < viewTop - rows + 1.0))
+    {
+        viewTop = std::round (latest + rows / 2.0);
+        liveCentrePending = false;
+    }
+}
+
+juce::String NoteEditor::liveReadout() const
+{
+    if (! liveShown)
+        return {};
+    const float now = ! live.provisionalFrames.empty() ? live.provisionalFrames.back() : (! live.finalFrames.empty() ? live.finalFrames.back() : 0.0f);
+    if (now <= 0.0f)
+        return {};
+    const int key = (int) std::lround (now);
+    const int cents = (int) std::lround ((now - key) * 100.0);
+    return juce::MidiMessage::getMidiNoteName (key, true, true, 4) + (cents >= 0 ? " +" : " ") + juce::String (cents) + " ct";
+}
+
+void NoteEditor::paintLive (juce::Graphics& g)
+{
+    g.saveState();
+    g.reduceClipRegion (getLocalBounds().withTrimmedLeft ((int) keyboardWidth).withTrimmedTop ((int) rulerHeight));
+    const double hopSeconds = live.hop / live.sampleRate;
+
+    // Provisional notes: outlines only (the analysis replaces them when recording stops).
+    for (const auto& n : live.notes)
+    {
+        const float x0 = timeToX ((double) n.startFrame * hopSeconds), x1 = timeToX ((double) n.endFrame * hopSeconds);
+        const juce::Rectangle<float> r (x0, midiToY (n.midi + 0.5), std::max (2.0f, x1 - x0), (float) pxPerSemitone);
+        g.setColour (Palette::note.withAlpha (n.open ? 1.0f : 0.8f));
+        g.drawRoundedRectangle (r, 3.0f, n.open ? 2.0f : 1.2f);
+    }
+
+    // Pitch: final frames solid, the provisional tail lighter (it may still change).
+    const size_t total = live.finalFrames.size() + live.provisionalFrames.size();
+    const auto first = (size_t) std::max (0.0, xToTime (keyboardWidth) / hopSeconds - 1.0);
+    for (const bool provisional : { false, true })
+    {
+        juce::Path path;
+        bool drawing = false;
+        for (size_t i = first; i < total; ++i)
+        {
+            const bool isFinal = i < live.finalFrames.size();
+            const float midi = isFinal ? live.finalFrames[i] : live.provisionalFrames[i - live.finalFrames.size()];
+            // The provisional path starts at the last final frame so the line is continuous.
+            if (provisional ? (i + 1 < live.finalFrames.size()) : ! isFinal) { drawing = false; continue; }
+            if (midi <= 0.0f) { drawing = false; continue; }
+            const juce::Point<float> p (timeToX ((double) i * hopSeconds), midiToY (midi));
+            if (drawing) path.lineTo (p); else path.startNewSubPath (p);
+            drawing = true;
+        }
+        g.setColour (provisional ? Palette::editedCurve.withAlpha (0.55f) : Palette::editedCurve);
+        g.strokePath (path, juce::PathStrokeType (provisional ? 1.2f : 1.8f));
+    }
+
+    const float nowX = timeToX ((double) live.samples / live.sampleRate);
+    g.setColour (Palette::playhead);
+    g.drawVerticalLine ((int) nowX, rulerHeight, (float) getHeight());
+    g.restoreState();
+
+    g.setColour (Palette::text);
+    g.setFont (13.0f);
+    g.drawText (liveEndedAt > 0.0 ? "Analysing the recording..." : "Recording: live pitch (notes are provisional until you stop)", (int) keyboardWidth + 8, (int) rulerHeight + 6, 420, 18, juce::Justification::left);
+    if (const auto readout = liveReadout(); readout.isNotEmpty())
+    {
+        g.setFont (juce::Font (28.0f, juce::Font::bold));
+        g.setColour (Palette::editedCurve);
+        g.drawText (readout, getWidth() - 200, (int) rulerHeight + 6, 190, 34, juce::Justification::right);
+    }
+}
+
 void NoteEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Palette::background);
     paintGrid (g);
 
-    if (shownTake != nullptr)
+    if (liveShown)
+    {
+        paintLive (g);
+    }
+    else if (shownTake != nullptr)
     {
         g.saveState();
         g.reduceClipRegion (getLocalBounds().withTrimmedLeft ((int) keyboardWidth).withTrimmedTop ((int) rulerHeight));
@@ -305,6 +436,8 @@ void NoteEditor::mouseMove (const juce::MouseEvent& e)
 void NoteEditor::mouseDown (const juce::MouseEvent& e)
 {
     grabKeyboardFocus();
+    if (liveShown)
+        return; // nothing to edit until the recording is analysed
     dragAnchor.reset();
     dragging = false;
     dragEdge = 0;
@@ -365,6 +498,8 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
 
 void NoteEditor::mouseDrag (const juce::MouseEvent& e)
 {
+    if (liveShown)
+        return;
     if (! dragAnchor || ! selection.count (*dragAnchor))
         return;
     const float dx = (float) e.getDistanceFromDragStartX(), dy = (float) e.getDistanceFromDragStartY();
@@ -425,6 +560,8 @@ void NoteEditor::mouseUp (const juce::MouseEvent&)
 
 void NoteEditor::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (liveShown)
+        return;
     if (shownTake == nullptr || e.position.x < keyboardWidth || e.position.y < rulerHeight)
         return;
     if (const auto* hit = noteAt (e.position))
@@ -465,6 +602,8 @@ void NoteEditor::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
 
 bool NoteEditor::keyPressed (const juce::KeyPress& key)
 {
+    if (liveShown)
+        return false;
     const auto mods = key.getModifiers();
     const int code = key.getKeyCode();
 
