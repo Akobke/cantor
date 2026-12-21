@@ -20,7 +20,15 @@
 
 #include <chrono>
 #include <cstring>
-#include <malloc/malloc.h>
+#if defined(__APPLE__)
+ #include <malloc/malloc.h>
+static size_t heapBytesInUse() { return mstats().bytes_used; }
+#else
+static size_t heapBytesInUse() { return 0; } // heap-growth check runs on macOS only
+#endif
+#ifndef M_PI
+ #define M_PI 3.14159265358979323846
+#endif
 #include <new>
 #include <thread>
 
@@ -1203,7 +1211,7 @@ TEST ("hear midi: many re-renders while the audio thread plays - no leak, no cra
             ++blocks;
         }
     });
-    const auto before = mstats().bytes_used;
+    const auto before = heapBytesInUse();
     const auto t0 = std::chrono::steady_clock::now();
     for (int k = 0; k < 200; ++k)
     {
@@ -1220,7 +1228,7 @@ TEST ("hear midi: many re-renders while the audio thread plays - no leak, no cra
     p.applyEdit ([] (NoteList& n) { n[0].pitchShift = 0.25; return true; });
     p.updateMidiPreview(); // a publish with the audio thread idle frees every retired buffer
     p.waitForMidiPreview (5000); // rendered on the preview thread
-    const auto after = mstats().bytes_used;
+    const auto after = heapBytesInUse();
     std::printf ("    200 re-renders in %.0f ms while %d blocks played; heap %+.1f MB; %d non-finite samples; %d audio allocations\n",
                  ms, blocks.load(), ((double) after - (double) before) / 1e6, nonFinite.load(), audioAllocs.load());
     CHECK_MSG ((double) after - (double) before < 10e6, "heap grew %.1f MB over 200 re-renders", ((double) after - (double) before) / 1e6);
