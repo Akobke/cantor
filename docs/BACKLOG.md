@@ -77,7 +77,8 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-040 | Transfer (capture host input aligned to timeline) | P0 | M | done | 003 |
 | BL-045 | File import (drag-drop / Load) | P0 | S | done | 041 |
 | BL-046 | Persist take WAV + edits in plugin state | P0 | M | done | 040 |
-| BL-047 | Export rendered WAV (Export... > Audio (WAV)...: render identical to playback, 24-bit, 32f if it would clip, atomic write) | P1 | S | in QA (Sprint 7) | 041 |
+| BL-047 | Export rendered WAV (Export... > Audio (WAV)...: render identical to playback, 24-bit, 32f if it would clip, atomic write) | P1 | S | done (Sprint 7) | 041 |
+| BL-362 | Export Audio timeline position: BWF bext TimeReference, or an option to pad from song start like the MIDI export | P3 | S | todo | 047 |
 | BL-048 | Multiple takes per instance (append transfers) | P1 | M | todo | 040 |
 | BL-070 | ARA2 integration (JUCE ARA wrapper) — needs ARA SDK, ARA-capable DAW for testing | P1 | L | todo | 070r |
 | BL-073 | DAW compatibility matrix (Live, Reaper, Logic, Studio One, Cubase) | P1 | M | todo | 046 |

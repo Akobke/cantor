@@ -264,3 +264,9 @@ Goal: the edited vocal can be saved as an audio file without bouncing in the DAW
 - The audio export renders the shown notes with the same render as playback on a background thread, writes a
   mono WAV of the take at its sample rate (24-bit; 32-bit float when the render peaks above full scale), via a
   temp file moved into place. Status: "Exporting audio..." then "Audio saved: <name>" or "Audio not saved: <why>".
+- QA S7 (BL-047, accept; 1 P2 + P3s): export equals playback to 1 LSB at offset 0 across edits, rates, whistle,
+  Transfer takes; snapshot semantics, queues, destinations, 32f, 5-min takes all pass. Fixed: export results now stay
+  in the status line for 6 s (the 30 Hz status refresh overwrote them); the processor waits for queued exports on
+  close too; short temp names (long valid names work); "Song v1.2" saves as "Song v1.2.wav" (MIDI too); a folder at the
+  destination says so. Open: BL-362 (timeline position in the WAV). qa_export (23 tests, QA) in CTest.
+- BL-047 accepted (PM).

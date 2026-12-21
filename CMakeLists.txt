@@ -230,3 +230,14 @@ add_test(NAME qa_whistle COMMAND qa_whistle)
 set_tests_properties(qa_whistle PROPERTIES TIMEOUT 600 PROCESSORS 2)
 add_test(NAME qa_whistle_defects COMMAND qa_whistle defect)
 set_tests_properties(qa_whistle_defects PROPERTIES DISABLED TRUE TIMEOUT 600)
+
+# QA, Export Audio (BL-047): the exported WAV against processBlock playback for every edit kind at 44.1/48/96 kHz
+# (loaded, recorded-on-the-timeline, whistled takes, rate changes), snapshot semantics while an export runs,
+# queued/concurrent exports, destinations and temp files, 24-bit/32f formats, long takes, the Export... menu.
+# The QA S7 defects (status messages, queued exports on close, long names) run in qa_export as "fixed (QA S7 ...)" guards.
+add_executable(qa_export
+    tests/qa_export.cpp)
+target_include_directories(qa_export PRIVATE tests)
+target_link_libraries(qa_export PRIVATE cantor_plugin_testable)
+add_test(NAME qa_export COMMAND qa_export)
+set_tests_properties(qa_export PROPERTIES TIMEOUT 600 PROCESSORS 2)

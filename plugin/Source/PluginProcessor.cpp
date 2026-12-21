@@ -76,7 +76,11 @@ CantorAudioProcessor::CantorAudioProcessor()
 CantorAudioProcessor::~CantorAudioProcessor()
 {
     stopTimer();
-    exportPool.removeAllJobs (false, 60000); // let a running export finish: never leave a half-written file
+    // Let every export the user started finish (queued ones too): never lose one or leave a half-written file.
+    for (const auto deadline = juce::Time::getMillisecondCounter() + 120000;
+         exportPool.getNumJobs() > 0 && juce::Time::getMillisecondCounter() < deadline;)
+        juce::Thread::sleep (5);
+    exportPool.removeAllJobs (true, 1000);
 }
 
 juce::String CantorAudioProcessor::writeRenderedTake (const TakeData& t, const cantor::NoteList& notes, const juce::File& file)
@@ -88,9 +92,12 @@ juce::String CantorAudioProcessor::writeRenderedTake (const TakeData& t, const c
         peak = std::max (peak, std::abs (v));
     const int bits = peak > 1.0f ? 32 : 24;
 
+    if (file.isDirectory())
+        return "a folder named " + file.getFileName() + " is in the way";
     if (! file.getParentDirectory().createDirectory())
         return "cannot create " + file.getParentDirectory().getFullPathName();
-    const auto temp = file.getSiblingFile ("." + file.getFileNameWithoutExtension() + "-" + juce::Uuid().toString() + ".tmp");
+    // Short, so a long (valid) destination name never makes the temp name too long.
+    const auto temp = file.getSiblingFile (".cantor-" + juce::Uuid().toString().substring (0, 12) + ".tmp");
     {
         juce::WavAudioFormat wav;
         auto stream = temp.createOutputStream();

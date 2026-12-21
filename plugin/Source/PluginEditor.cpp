@@ -27,6 +27,13 @@ namespace
     constexpr const char* loadFolderKey = "loadFolder";
     constexpr const char* midiFolderKey = "midiFolder";
     constexpr const char* audioFolderKey = "audioFolder";
+    constexpr juce::uint32 messageMs = 6000; // how long an export result stays in the status line
+
+    /** `file` with `extension` added unless it already has it: "Song v1.2" -> "Song v1.2.wav", not "Song v1.wav". */
+    juce::File withExtension (const juce::File& file, const char* extension)
+    {
+        return file.hasFileExtension (extension) ? file : juce::File (file.getFullPathName() + "." + extension);
+    }
 }
 
 namespace
@@ -75,10 +82,10 @@ void CantorAudioProcessorEditor::exportMidiToChosenFile()
                               auto file = fc.getResult();
                               if (file == juce::File())
                                   return;
-                              file = file.withFileExtension ("mid");
+                              file = withExtension (file, "mid");
                               openSettings()->setValue (midiFolderKey, file.getParentDirectory().getFullPathName());
                               if (writeMidi (file))
-                                  statusLabel.setText ("MIDI saved: " + file.getFileName(), juce::dontSendNotification);
+                                  showMessage ("MIDI saved: " + file.getFileName());
                           });
 }
 
@@ -92,16 +99,21 @@ void CantorAudioProcessorEditor::exportAudioToChosenFile()
                               auto file = fc.getResult();
                               if (file == juce::File())
                                   return;
-                              file = file.withFileExtension ("wav");
+                              file = withExtension (file, "wav");
                               openSettings()->setValue (audioFolderKey, file.getParentDirectory().getFullPathName());
-                              statusLabel.setText ("Exporting audio...", juce::dontSendNotification);
                               audioProcessor.exportAudio (file, [safe = juce::Component::SafePointer<CantorAudioProcessorEditor> (this), file] (const juce::String& error)
                               {
                                   if (safe != nullptr)
-                                      safe->statusLabel.setText (error.isEmpty() ? "Audio saved: " + file.getFileName() : "Audio not saved: " + error,
-                                                                 juce::dontSendNotification);
+                                      safe->showMessage (error.isEmpty() ? "Audio saved: " + file.getFileName() : "Audio not saved: " + error);
                               });
                           });
+}
+
+void CantorAudioProcessorEditor::showMessage (const juce::String& text)
+{
+    message = text;
+    messageAt = juce::Time::getMillisecondCounter();
+    statusLabel.setText (text, juce::dontSendNotification);
 }
 
 bool CantorAudioProcessorEditor::writeMidi (const juce::File& file)
@@ -110,12 +122,12 @@ bool CantorAudioProcessorEditor::writeMidi (const juce::File& file)
     const auto& notes = audioProcessor.getNotes();
     if (bytes.empty() || std::none_of (notes.begin(), notes.end(), [] (const cantor::Note& n) { return ! n.muted; }))
     {
-        statusLabel.setText ("No notes to export", juce::dontSendNotification);
+        showMessage ("No notes to export");
         return false;
     }
     if (! file.replaceWithData (bytes.data(), bytes.size()))
     {
-        statusLabel.setText ("Cannot write " + file.getFullPathName(), juce::dontSendNotification);
+        showMessage ("Cannot write " + file.getFullPathName());
         return false;
     }
     return true;
@@ -367,7 +379,12 @@ void CantorAudioProcessorEditor::updateButtons()
     for (auto* c : std::initializer_list<juce::Component*> { &correctButton, &correctStrength, &driftSlider, &modulationSlider })
         c->setEnabled (hasTake);
     const bool busy = audioProcessor.isTransferArmed() || audioProcessor.isCapturing();
-    statusLabel.setText (busy || selectionText.isEmpty() ? audioProcessor.getStatus() : selectionText, juce::dontSendNotification);
+    juce::String text = busy || selectionText.isEmpty() ? audioProcessor.getStatus() : selectionText;
+    if (audioProcessor.isExportingAudio())
+        text = "Exporting audio...";
+    else if (message.isNotEmpty() && juce::Time::getMillisecondCounter() - messageAt < messageMs)
+        text = message;
+    statusLabel.setText (text, juce::dontSendNotification);
 }
 
 void CantorAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster*)

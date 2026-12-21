@@ -8,6 +8,8 @@ class CantorAudioProcessorEditor : public juce::AudioProcessorEditor,
                                    private juce::Timer
 {
 public:
+    /** A result to show for a few seconds over the processor status (export saved / failed). */
+    void showMessage (const juce::String& text);
     explicit CantorAudioProcessorEditor (CantorAudioProcessor&);
     ~CantorAudioProcessorEditor() override;
 
@@ -39,6 +41,8 @@ private:
     juce::ComboBox midiModeBox, bendRangeBox, instrumentBox, sourceBox;
     juce::TextButton exportMidiButton { "Export..." }, hearMidiButton { "Hear MIDI" };
     void exportMidiToChosenFile();
+    juce::String message;
+    juce::uint32 messageAt = 0;
     void exportAudioToChosenFile();
     std::unique_ptr<juce::Component> midiDragHandle;
     juce::ComboBox keyBox, scaleBox;
