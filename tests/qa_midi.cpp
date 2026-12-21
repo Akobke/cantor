@@ -1069,6 +1069,7 @@ TEST ("hear midi: output is the synth of the exported notes; off returns the exa
     CHECK_MSG (maxDiffOf (musical, expectedSynth (p, true, 87.5), (size_t) len) == 0.0f, "musical preview is not the musical export at 87.5 bpm");
     CHECK_MSG (std::abs (std::fmod (pitchAt (musical, sr, 0.3, 0.6), 12.0) - 7.0) < 0.1, "G-only scale plays %.2f", pitchAt (musical, sr, 0.3, 0.6));
     p.setMidiPreview (false, false);
+    settleProc (p, sr); // the vocal render after the undo may still be running on a slow machine (CI)
     CHECK_MSG (maxDiffOf (play (p, head, 0, len), vocal, (size_t) len) == 0.0f, "vocal not restored after musical preview");
     CHECK_MSG (audioAllocs.load() == 0, "%d allocations on the audio thread", audioAllocs.load());
     p.releaseResources();

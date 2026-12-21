@@ -101,7 +101,9 @@ void CantorAudioProcessorEditor::exportAudioToChosenFile()
                                   return;
                               file = withExtension (file, "wav");
                               openSettings()->setValue (audioFolderKey, file.getParentDirectory().getFullPathName());
-                              audioProcessor.exportAudio (file, [safe = juce::Component::SafePointer<CantorAudioProcessorEditor> (this), file] (const juce::String& error)
+                              // (A named SafePointer, not an init-capture of `this` in a nested lambda: MSVC rejects that.)
+                              const juce::Component::SafePointer<CantorAudioProcessorEditor> safe { this };
+                              audioProcessor.exportAudio (file, [safe, file] (const juce::String& error)
                               {
                                   if (safe != nullptr)
                                       safe->showMessage (error.isEmpty() ? "Audio saved: " + file.getFileName() : "Audio not saved: " + error);
@@ -180,8 +182,9 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
         juce::PopupMenu menu;
         menu.addItem (1, "Audio (WAV)...", audioProcessor.getTake() != nullptr && ! audioProcessor.isExportingAudio());
         menu.addItem (2, "MIDI...", audioProcessor.getTake() != nullptr);
+        const juce::Component::SafePointer<CantorAudioProcessorEditor> safe { this };
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportMidiButton),
-                            [safe = juce::Component::SafePointer<CantorAudioProcessorEditor> (this)] (int choice)
+                            [safe] (int choice)
                             {
                                 if (safe == nullptr) return;
                                 if (choice == 1) safe->exportAudioToChosenFile();
