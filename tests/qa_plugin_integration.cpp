@@ -2080,3 +2080,80 @@ TEST ("integration: Whistle source analyses the take again, is saved with the pr
     file.deleteFile();
     sung.deleteFile();
 }
+
+TEST ("integration: Export Audio writes the edited take exactly as playback renders it (BL-047)")
+{
+    const auto file = melodyFile (3.0, 0.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    p.loadAudioFile (file);
+    CHECK (waitForTake (p));
+    settle (p, 44100.0);
+    CHECK (p.applyEdit ([] (cantor::NoteList& n) { if (n.size() < 2) return false; n[0].pitchShift = 2.0; n[1].muted = true; return true; }));
+    CHECK (heardMatchesShown (p, head));
+
+    auto readWav = [] (const juce::File& f, int& bits, double& rate)
+    {
+        std::vector<float> x;
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (f.createInputStream().release(), true));
+        if (r == nullptr) return x;
+        bits = (int) r->bitsPerSample;
+        rate = r->sampleRate;
+        juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        x.assign (b.getReadPointer (0), b.getReadPointer (0) + b.getNumSamples());
+        return x;
+    };
+
+    const auto out = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("cantor export test").getChildFile ("vocal.wav");
+    out.deleteFile();
+    juce::String error = "pending";
+    p.exportAudio (out, [&] (const juce::String& e) { error = e; });
+    CHECK (p.isExportingAudio() || error != "pending");
+    for (int i = 0; i < 500 && error == "pending"; ++i) pump (20);
+    CHECK_MSG (error.isEmpty(), "export: %s", error.toRawUTF8());
+    CHECK (! p.isExportingAudio());
+
+    int bits = 0;
+    double rate = 0.0;
+    const auto x = readWav (out, bits, rate);
+    const auto* t = p.getTake();
+    if (t == nullptr) { CHECK (false); return; }
+    const auto want = cantor::render (t->audio.data(), (int64_t) t->audio.size(), t->analysis.track, t->analysis.marks, p.getNotes());
+    CHECK_MSG (x.size() == want.size() && bits == 24 && rate == 44100.0, "%zu samples (want %zu), %d bit, %.0f Hz", x.size(), want.size(), bits, rate);
+    float worst = 0.0f;
+    for (size_t i = 0; i < std::min (x.size(), want.size()); ++i) worst = std::max (worst, std::abs (x[i] - want[i]));
+    CHECK_MSG (worst < 1.5f / 8388608.0f, "export differs from the render by %g", (double) worst);
+    // The edits are in it: not the unedited take.
+    float diff = 0.0f;
+    for (size_t i = 0; i < std::min (x.size(), t->audio.size()); ++i) diff = std::max (diff, std::abs (x[i] - t->audio[i]));
+    CHECK (diff > 0.05f);
+
+    // Overwrite works and leaves no temp files; an unwritable destination reports an error and writes nothing.
+    error = "pending";
+    p.exportAudio (out, [&] (const juce::String& e) { error = e; });
+    for (int i = 0; i < 500 && error == "pending"; ++i) pump (20);
+    CHECK (error.isEmpty() && out.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 1);
+    const auto bad = out.getParentDirectory().getChildFile ("not a folder.txt");
+    bad.replaceWithText ("x");
+    error = "pending";
+    p.exportAudio (bad.getChildFile ("vocal.wav"), [&] (const juce::String& e) { error = e; });
+    for (int i = 0; i < 500 && error == "pending"; ++i) pump (20);
+    CHECK_MSG (error.isNotEmpty() && error != "pending", "no error for an unwritable destination");
+
+    // A take louder than full scale after editing is written as 32-bit float, not clipped.
+    auto loud = *t;
+    for (auto& v : loud.audio) v *= 3.0f;
+    const auto loudFile = out.getSiblingFile ("loud.wav");
+    CHECK (CantorAudioProcessor::writeRenderedTake (loud, p.getNotes(), loudFile).isEmpty());
+    const auto y = readWav (loudFile, bits, rate);
+    float peak = 0.0f;
+    for (float v : y) peak = std::max (peak, std::abs (v));
+    CHECK_MSG (bits == 32 && peak > 1.5f, "loud export: %d bit, peak %.2f", bits, (double) peak);
+
+    out.getParentDirectory().deleteRecursively();
+    rememberTake (p);
+    file.deleteFile();
+}

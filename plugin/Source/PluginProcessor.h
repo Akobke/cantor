@@ -80,6 +80,15 @@ public:
     /** Hum-to-MIDI (BL-340): the take's edited notes as a Standard MIDI File, at the host tempo, with
         notes placed at their song position (time 0 = song start). Empty without a take. */
     std::vector<uint8_t> exportMidi (bool musical) const;
+
+    /** Export Audio (BL-047): renders the shown take with its notes exactly as playback does and writes a mono WAV
+        of the take (24-bit; 32-bit float if the render peaks above full scale, so nothing clips). Runs on a
+        background thread; `done` is called on the message thread with an empty string or an error. The file is
+        written beside its destination first and moved into place, so a failed export never leaves half a file. */
+    void exportAudio (const juce::File& file, std::function<void (const juce::String& error)> done);
+    bool isExportingAudio() const { return audioExports.load() > 0; }
+    /** The export itself, on the calling thread (also used by tests). */
+    static juce::String writeRenderedTake (const TakeData& take, const cantor::NoteList& notes, const juce::File& file);
     double getHostBpm() const { return hostBpm.load(); }
 
     /** MIDI preview (BL-343): playback plays the exported notes on a simple synth instead of the vocal. */
@@ -145,6 +154,8 @@ private:
     // Message thread.
     std::shared_ptr<const TakeData> take;
     cantor::NoteList notes;
+    juce::ThreadPool exportPool { 1 };
+    std::atomic<int> audioExports { 0 };
     cantor::EditHistory history;
     juce::String lastStatus;
     std::optional<cantor::NoteList> gestureStart;

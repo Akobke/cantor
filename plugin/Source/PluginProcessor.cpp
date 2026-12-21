@@ -76,6 +76,66 @@ CantorAudioProcessor::CantorAudioProcessor()
 CantorAudioProcessor::~CantorAudioProcessor()
 {
     stopTimer();
+    exportPool.removeAllJobs (false, 60000); // let a running export finish: never leave a half-written file
+}
+
+juce::String CantorAudioProcessor::writeRenderedTake (const TakeData& t, const cantor::NoteList& notes, const juce::File& file)
+{
+    const auto& a = t.analysis;
+    const auto audio = cantor::render (t.audio.data(), (int64_t) t.audio.size(), a.track, a.marks, notes);
+    float peak = 0.0f;
+    for (const float v : audio)
+        peak = std::max (peak, std::abs (v));
+    const int bits = peak > 1.0f ? 32 : 24;
+
+    if (! file.getParentDirectory().createDirectory())
+        return "cannot create " + file.getParentDirectory().getFullPathName();
+    const auto temp = file.getSiblingFile ("." + file.getFileNameWithoutExtension() + "-" + juce::Uuid().toString() + ".tmp");
+    {
+        juce::WavAudioFormat wav;
+        auto stream = temp.createOutputStream();
+        if (stream == nullptr)
+            return "cannot write to " + file.getParentDirectory().getFullPathName();
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), t.sampleRate, 1, bits, {}, 0));
+        if (writer == nullptr)
+            return "cannot write a WAV at " + juce::String (t.sampleRate) + " Hz";
+        stream.release(); // owned by the writer now
+        bool ok = true;
+        for (size_t at = 0; ok && at < audio.size(); at += 65536)
+        {
+            const float* chunk[] = { audio.data() + at };
+            ok = writer->writeFromFloatArrays (chunk, 1, (int) std::min<size_t> (65536, audio.size() - at));
+        }
+        if (! ok || ! writer->flush())
+        {
+            writer.reset();
+            temp.deleteFile();
+            return "the disk refused the write (full?)";
+        }
+    }
+    if (! temp.moveFileTo (file))
+    {
+        temp.deleteFile();
+        return "cannot replace " + file.getFileName() + " (open in another program?)";
+    }
+    return {};
+}
+
+void CantorAudioProcessor::exportAudio (const juce::File& file, std::function<void (const juce::String&)> done)
+{
+    auto shown = take;
+    if (shown == nullptr)
+    {
+        if (done) done ("no take to export");
+        return;
+    }
+    ++audioExports;
+    exportPool.addJob ([this, shown, n = notes, file, done = std::move (done)]
+    {
+        auto error = writeRenderedTake (*shown, n, file);
+        --audioExports;
+        juce::MessageManager::callAsync ([done, error] { if (done) done (error); });
+    });
 }
 
 bool CantorAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const

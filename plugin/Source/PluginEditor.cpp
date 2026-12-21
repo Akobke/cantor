@@ -26,6 +26,7 @@ namespace
     }
     constexpr const char* loadFolderKey = "loadFolder";
     constexpr const char* midiFolderKey = "midiFolder";
+    constexpr const char* audioFolderKey = "audioFolder";
 }
 
 namespace
@@ -62,6 +63,45 @@ namespace
         std::function<juce::File()> make;
         bool dragging = false;
     };
+}
+
+void CantorAudioProcessorEditor::exportMidiToChosenFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Export MIDI", (openSettings()->getValue (midiFolderKey).isNotEmpty() ? juce::File (openSettings()->getValue (midiFolderKey))
+                                                               : juce::File::getSpecialLocation (juce::File::userMusicDirectory)).getChildFile ("Cantor vocal.mid"), "*.mid");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto file = fc.getResult();
+                              if (file == juce::File())
+                                  return;
+                              file = file.withFileExtension ("mid");
+                              openSettings()->setValue (midiFolderKey, file.getParentDirectory().getFullPathName());
+                              if (writeMidi (file))
+                                  statusLabel.setText ("MIDI saved: " + file.getFileName(), juce::dontSendNotification);
+                          });
+}
+
+void CantorAudioProcessorEditor::exportAudioToChosenFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Export audio", (openSettings()->getValue (audioFolderKey).isNotEmpty() ? juce::File (openSettings()->getValue (audioFolderKey))
+                                                                : juce::File::getSpecialLocation (juce::File::userMusicDirectory)).getChildFile ("Cantor vocal.wav"), "*.wav");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              auto file = fc.getResult();
+                              if (file == juce::File())
+                                  return;
+                              file = file.withFileExtension ("wav");
+                              openSettings()->setValue (audioFolderKey, file.getParentDirectory().getFullPathName());
+                              statusLabel.setText ("Exporting audio...", juce::dontSendNotification);
+                              audioProcessor.exportAudio (file, [safe = juce::Component::SafePointer<CantorAudioProcessorEditor> (this), file] (const juce::String& error)
+                              {
+                                  if (safe != nullptr)
+                                      safe->statusLabel.setText (error.isEmpty() ? "Audio saved: " + file.getFileName() : "Audio not saved: " + error,
+                                                                 juce::dontSendNotification);
+                              });
+                          });
 }
 
 bool CantorAudioProcessorEditor::writeMidi (const juce::File& file)
@@ -121,22 +161,20 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     bendRangeBox.setTooltip ("Pitch-bend range of the exported MIDI. Set your synth to the same range. 2 st suits most synths; "
                              "12 or 24 st keeps wide scoops and slides that 2 st cuts off.");
     bendRangeBox.onChange = [this] { audioProcessor.setMidiBendRange (bendRangeBox.getSelectedId() == 3 ? 24 : bendRangeBox.getSelectedId() == 2 ? 12 : 2); };
-    exportMidiButton.setTooltip ("Save the notes as a MIDI file. Notes sit at their song position, so the file lines up when placed at the start of the song.");
+    exportMidiButton.setTooltip ("Save the edited vocal as audio (WAV), or the notes as MIDI. MIDI notes sit at their song position, "
+                                 "so the file lines up when placed at the start of the song.");
     exportMidiButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Export MIDI", (openSettings()->getValue (midiFolderKey).isNotEmpty() ? juce::File (openSettings()->getValue (midiFolderKey))
-                                                                                                   : juce::File::getSpecialLocation (juce::File::userMusicDirectory)).getChildFile ("Cantor vocal.mid"), "*.mid");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this] (const juce::FileChooser& fc)
-                              {
-                                  auto file = fc.getResult();
-                                  if (file == juce::File())
-                                      return;
-                                  file = file.withFileExtension ("mid");
-                                  openSettings()->setValue (midiFolderKey, file.getParentDirectory().getFullPathName());
-                                  if (writeMidi (file))
-                                      statusLabel.setText ("MIDI saved: " + file.getFileName(), juce::dontSendNotification);
-                              });
+        juce::PopupMenu menu;
+        menu.addItem (1, "Audio (WAV)...", audioProcessor.getTake() != nullptr && ! audioProcessor.isExportingAudio());
+        menu.addItem (2, "MIDI...", audioProcessor.getTake() != nullptr);
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportMidiButton),
+                            [safe = juce::Component::SafePointer<CantorAudioProcessorEditor> (this)] (int choice)
+                            {
+                                if (safe == nullptr) return;
+                                if (choice == 1) safe->exportAudioToChosenFile();
+                                if (choice == 2) safe->exportMidiToChosenFile();
+                            });
     };
     midiDragHandle = std::make_unique<MidiDragHandle> ([this]
     {

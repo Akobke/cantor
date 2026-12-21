@@ -256,3 +256,11 @@ Goal: the MIDI export can play a bass part from a hummed line; CI costs a fracti
 - Toolbar: Voice/Whistle on row 1 beside Load; both rows fit at 900 px.
 - CI: repo made public by the user; Actions runs again: macOS + Windows green on 977efc5, full tests on every push.
 - BL-358 accepted (PM).
+
+## Sprint 7 (2026-12-21) — Export Audio (BL-047)
+
+Goal: the edited vocal can be saved as an audio file without bouncing in the DAW.
+- "Export MIDI..." became "Export..." with a menu: Audio (WAV)... / MIDI... (no room for another button at 900 px).
+- The audio export renders the shown notes with the same render as playback on a background thread, writes a
+  mono WAV of the take at its sample rate (24-bit; 32-bit float when the render peaks above full scale), via a
+  temp file moved into place. Status: "Exporting audio..." then "Audio saved: <name>" or "Audio not saved: <why>".

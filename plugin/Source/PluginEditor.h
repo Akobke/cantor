@@ -37,7 +37,9 @@ private:
     /** Writes the take's MIDI to `file`; false (with a status message) when there is nothing to write. */
     bool writeMidi (const juce::File& file);
     juce::ComboBox midiModeBox, bendRangeBox, instrumentBox, sourceBox;
-    juce::TextButton exportMidiButton { "Export MIDI..." }, hearMidiButton { "Hear MIDI" };
+    juce::TextButton exportMidiButton { "Export..." }, hearMidiButton { "Hear MIDI" };
+    void exportMidiToChosenFile();
+    void exportAudioToChosenFile();
     std::unique_ptr<juce::Component> midiDragHandle;
     juce::ComboBox keyBox, scaleBox;
     juce::Slider correctStrength, driftSlider, modulationSlider;
