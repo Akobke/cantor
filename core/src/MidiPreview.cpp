@@ -45,10 +45,16 @@ std::vector<float> renderMidiPreview (const std::vector<MidiNote>& notes, double
             double env = std::min (1.0, t / attack);
             if (t > length_)
                 env *= std::max (0.0, 1.0 - (t - length_) / release);
-            double s = 0.0;
-            for (int k = 1; k <= harmonics; ++k)
-                if (k * hz < 0.45 * sampleRate)
-                    s += std::sin (k * phase) / k;
+            // sin (k x) = 2 cos x sin ((k-1) x) - sin ((k-2) x): one sin and cos per sample.
+            const double c2 = 2.0 * std::cos (phase);
+            double prev = 0.0, cur = std::sin (phase), s = 0.0;
+            for (int k = 1; k <= harmonics && k * hz < 0.45 * sampleRate; ++k)
+            {
+                s += cur / k;
+                const double next = c2 * cur - prev;
+                prev = cur;
+                cur = next;
+            }
             out[(size_t) i] += (float) (gain * env * s);
         }
     }

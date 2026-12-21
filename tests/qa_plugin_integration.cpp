@@ -1815,6 +1815,7 @@ TEST ("integration: Hear MIDI plays the notes on the synth, then the vocal again
     auto silence = [] (int, juce::int64) { return 0.0f; };
 
     p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
     const auto synth = run (p, head, from, len, silence, { { 512 } })[0];
     p.setMidiPreview (false, false);
     const auto vocal = run (p, head, from, len, silence, { { 512 } })[0];
@@ -1828,8 +1829,10 @@ TEST ("integration: Hear MIDI plays the notes on the synth, then the vocal again
     CHECK (maxDiff (synth, vocal) > 0.05f);
     // Edits reach the preview: shift every note up 2 st.
     p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
     CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 3.0); }));
     p.updateMidiPreview();
+    p.waitForMidiPreview (5000); // rendered on the preview thread
     const auto shifted = run (p, head, from, len, silence, { { 512 } })[0];
     CHECK_MSG (std::abs (pitchOf (shifted, notes[0]) - (std::round (notes[0].originalPitch) + 3.0)) < 0.1, "after the edit the synth plays %.2f", pitchOf (shifted, notes[0]));
     p.setMidiPreview (false, false);

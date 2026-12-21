@@ -318,8 +318,6 @@ void CantorAudioProcessorEditor::timerCallback()
 {
     // Playhead and transport state change on the audio thread.
     noteEditor.updatePlayhead();
-    if (audioProcessor.isMidiPreview())
-        audioProcessor.updateMidiPreview();
     updateButtons();
 }
 

@@ -177,3 +177,8 @@ QA on BL-340–342 (aa89122): accept; 4 × P3 fixed (tempo < 3.58 bpm overflowed
 10–999 bpm in the file, times unchanged; CLI rejects bpm ≤ 0 / bad grid / strength; all-muted export says
 "No notes to export"; first Export dialog opens in Music, not the disk root). QA suite qa_midi (23) +
 qa_midi_defects (2) now in CTest. Bend range option → BL-353.
+QA on BL-343 (9b74b4b): accept with 3 × P2 → fixed: the processor's own timer keeps the preview current
+(editor closed: rate change, new take, restore); rendering moved to a preview thread (latest request
+wins), synth 2× faster; a preview is played only while it belongs to the current take (vocal until it
+is ready). P3 fixed: preview length follows the notes (no 1 s of silence/Play after the take); key
+holds the take, so a reused address cannot hide a new take. Edit cost on a 5 min take: 390 → < 1 ms.

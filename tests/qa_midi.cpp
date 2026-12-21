@@ -16,8 +16,13 @@
 #include "Signals.h"
 #include "TestHarness.h"
 
+#include "cantor/PitchDetector.h"
+
 #include <chrono>
 #include <cstring>
+#include <malloc/malloc.h>
+#include <new>
+#include <thread>
 
 using namespace cantor;
 
@@ -817,9 +822,504 @@ TEST ("plugin: exportMidi time on the message thread for a long take (5 min)")
 }
 
 // =========================================================================================
+// BL-343 Hear MIDI: core synth and plugin preview path
+// =========================================================================================
+namespace
+{
+std::vector<float> synthOf (const std::vector<MidiNote>& n, double sr, double from, double secs) { return renderMidiPreview (n, sr, from, (int64_t) (secs * sr)); }
+double pitchAt (const std::vector<float>& x, double sr, double t0, double t1)
+{
+    const auto track = PitchDetector().analyse (x.data(), (int64_t) x.size(), sr);
+    return signals::medianMidi (track, t0, t1);
+}
+double rmsSec (const std::vector<float>& x, double sr, double t0, double t1) { return signals::rms (x, (size_t) (t0 * sr), std::min (x.size(), (size_t) (t1 * sr))); }
+/** Largest sample step relative to the steady-state largest step inside [a, b) seconds. */
+float stepIn (const std::vector<float>& x, double sr, double a, double b) { return signals::maxStep (x, (size_t) std::max (0.0, a * sr), std::min (x.size(), (size_t) (b * sr))); }
+}
+
+TEST ("synth: keys across the range, bend interpolation, velocity levels")
+{
+    for (double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        for (int key : { 40, 52, 57, 69, 76, 84 })
+        {
+            const auto x = synthOf ({ { 0.1, 0.6, key, 100, {} } }, sr, 0.0, 0.8);
+            const double p = pitchAt (x, sr, 0.2, 0.5);
+            CHECK_MSG (std::abs (p - key) < 0.05, "%.0f Hz key %d plays %.3f", sr, key, p);
+        }
+        // linear bend 0 -> +1 st over 0.4 s, then held; and a -2 st bend
+        const auto x = synthOf ({ { 0.1, 1.0, 60, 100, { { 0.0, 0.0 }, { 0.4, 1.0 } } }, { 1.2, 1.7, 64, 100, { { 0.0, -2.0 } } } }, sr, 0.0, 2.0);
+        const double mid = pitchAt (x, sr, 0.28, 0.32), held = pitchAt (x, sr, 0.7, 1.0), down = pitchAt (x, sr, 1.3, 1.6);
+        CHECK_MSG (std::abs (mid - 60.5) < 0.1 && std::abs (held - 61.0) < 0.05 && std::abs (down - 62.0) < 0.05, "%.0f Hz: ramp mid %.3f, held %.3f, -2 st %.3f", sr, mid, held, down);
+    }
+    const double sr = 44100.0;
+    std::vector<MidiNote> n;
+    const int vels[] = { 127, 100, 64, 30, 1 };
+    for (int k = 0; k < 5; ++k) n.push_back ({ 0.1 + 0.5 * k, 0.5 + 0.5 * k, 60, vels[k], {} });
+    const auto x = synthOf (n, sr, 0.0, 3.0);
+    const double ref = rmsSec (x, sr, 0.15, 0.45);
+    for (int k = 1; k < 5; ++k)
+    {
+        const double db = 20 * std::log10 (rmsSec (x, sr, 0.15 + 0.5 * k, 0.45 + 0.5 * k) / ref), want = 40 * std::log10 (vels[k] / 127.0);
+        CHECK_MSG (std::abs (db - want) < 0.3, "velocity %d: %.1f dB, want %.1f", vels[k], db, want);
+    }
+}
+
+TEST ("synth: no clicks, NaN, inf or denormals; exact silence outside notes and tails")
+{
+    for (double sr : { 44100.0, 96000.0 })
+    {
+        std::vector<MidiNote> n {
+            { 0.10, 0.50, 57, 127, { { 0.0, -2.0 }, { 0.05, 0.0 }, { 0.3, 0.5 } } },
+            { 0.50, 0.90, 60, 127, { { 0.0, 2.0 } } },            // legato: release overlaps the next attack
+            { 0.90, 0.903, 72, 127, {} },                         // 3 ms note (shorter than the attack)
+            { 1.20, 1.60, 127, 127, {} },                         // highest key
+            { 1.70, 2.10, 0, 127, {} },                           // lowest key (8 Hz)
+            { 2.30, 2.70, 64, 127, { { 0.0, 0.0 }, { 0.0, 1.0 }, { 0.2, 1.0 }, { 0.2, -1.0 } } }, // duplicate times, jumps
+            { 2.80, 2.80, 60, 127, {} },                          // zero length
+            { 3.00, 2.90, 60, 127, {} },                          // end before start
+        };
+        const auto x = synthOf (n, sr, 0.0, 3.5);
+        int bad = 0, denorm = 0;
+        float peak = 0;
+        for (float v : x) { bad += ! std::isfinite (v); denorm += v != 0.0f && std::abs (v) < 1e-30f; peak = std::max (peak, std::abs (v)); }
+        CHECK_MSG (bad == 0 && denorm == 0 && peak < 1.0f, "%.0f Hz: %d non-finite, %d denormal, peak %.3f", sr, bad, denorm, peak);
+        // A 220 Hz full-scale sawtooth-ish tone steps at most ~2*pi*f*sum(k)/sr*gain; clicks would be far bigger.
+        const float tone = stepIn (x, sr, 0.2, 0.45);
+        float worst = 0; double where = 0;
+        for (size_t i = 1; i < x.size(); ++i) if (std::abs (x[i] - x[i - 1]) > worst && (i / sr < 1.15 || i / sr > 2.25)) { worst = std::abs (x[i] - x[i - 1]); where = i / sr; }
+        std::printf ("    %.0f Hz: steady step %.4f, worst step %.4f at %.4f s, peak %.3f\n", sr, tone, worst, where, peak);
+        CHECK_MSG (worst < 2.5f * tone, "%.0f Hz: step %.4f at %.4f s vs steady %.4f", sr, worst, where, tone);
+        CHECK_MSG (rmsSec (x, sr, 0.0, 0.0999) == 0.0 && rmsSec (x, sr, 1.0, 1.1999) == 0.0 && rmsSec (x, sr, 2.75, 2.7999) == 0.0 && rmsSec (x, sr, 2.84, 3.5) == 0.0,
+                   "%.0f Hz: sound outside notes+30 ms release: %g %g %g %g", sr, rmsSec (x, sr, 0.0, 0.0999), rmsSec (x, sr, 1.0, 1.1999), rmsSec (x, sr, 2.75, 2.7999), rmsSec (x, sr, 2.84, 3.5));
+        CHECK_MSG (rmsSec (x, sr, 0.936, 1.0) == 0.0, "sound >30 ms after the 3 ms note");
+    }
+    // windows: fromSeconds after every note, negative length, notes before the window
+    CHECK (renderMidiPreview ({ { 0.1, 0.5, 60, 100, {} } }, 44100.0, 5.0, 1000) == std::vector<float> (1000, 0.0f));
+    CHECK (renderMidiPreview ({ { 0.1, 0.5, 60, 100, {} } }, 44100.0, 0.0, -5).empty());
+    // rendering in two windows gives the same samples as one (block-independence of the preview)
+    const std::vector<MidiNote> n { { 0.1, 0.9, 62, 100, { { 0.0, 0.0 }, { 0.5, 0.7 } } } };
+    const auto whole = renderMidiPreview (n, 44100.0, 0.0, 44100);
+    const auto tail = renderMidiPreview (n, 44100.0, 0.5, 22050);
+    float d = 0; for (size_t i = 0; i < tail.size(); ++i) d = std::max (d, std::abs (tail[i] - whole[22050 + i]));
+    std::printf ("    window 0.5 s vs whole: max diff %.4f (phase restarts at the window)\n", d);
+}
+
+TEST ("synth: render time for a 5 min take (300 notes)")
+{
+    std::vector<MidiNote> n;
+    for (int k = 0; k < 300; ++k) n.push_back ({ 0.2 + k, 0.9 + k, 55 + k % 12, 100, { { 0.0, 0.0 }, { 0.3, 0.4 }, { 0.6, -0.4 } } });
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto x = renderMidiPreview (n, 44100.0, 0.0, (int64_t) (301 * 44100.0));
+    const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+    std::printf ("    renderMidiPreview 5 min: %.0f ms, %.0f MB\n", ms, x.size() * 4 / 1e6);
+    CHECK_MSG (ms < 1000, "%.0f ms", ms);
+}
+
+namespace
+{
+std::atomic<int> audioAllocs { 0 };
+thread_local bool inAudio = false;
+
+struct PlayHead2 : juce::AudioPlayHead
+{
+    bool playing = false;
+    int64_t pos = 0;
+    double bpm = 120.0;
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo info;
+        info.setIsPlaying (playing);
+        info.setTimeInSamples (pos);
+        info.setBpm (bpm);
+        return info;
+    }
+};
+
+void setupProc (CantorAudioProcessor& p, PlayHead2& head, double sr)
+{
+    juce::AudioProcessor::BusesLayout layout;
+    layout.inputBuses.add (juce::AudioChannelSet::mono());
+    layout.outputBuses.add (juce::AudioChannelSet::mono());
+    p.setBusesLayout (layout);
+    p.setRateAndBufferSizeDetails (sr, 512);
+    p.prepareToPlay (sr, 512);
+    p.setPlayHead (&head);
+}
+
+void settleProc (CantorAudioProcessor& p, double rate)
+{
+    for (int i = 0, idle = 0; i < 1500 && idle < 15; ++i)
+    {
+        idle = p.getTake() != nullptr && p.getTake()->sampleRate == rate && p.getStatus().endsWith (" notes") ? idle + 1 : 0;
+        pump (20);
+    }
+}
+
+/** Host playback (or preview when `hostPlays` is false) over [from, from+len); input is `in`. */
+std::vector<float> play (CantorAudioProcessor& p, PlayHead2& head, int64_t from, int64_t len, bool hostPlays = true, float in = 0.0f,
+                         const std::function<void (int64_t)>& atBlock = {})
+{
+    std::vector<float> out ((size_t) len);
+    juce::MidiBuffer midi;
+    for (int64_t done = 0; done < len; done += 512)
+    {
+        if (atBlock) atBlock (done);
+        const int n = (int) std::min<int64_t> (512, len - done);
+        juce::AudioBuffer<float> buf (1, n);
+        for (int i = 0; i < n; ++i) buf.setSample (0, i, in);
+        head.playing = hostPlays;
+        head.pos = from + done;
+        inAudio = true;
+        p.processBlock (buf, midi);
+        inAudio = false;
+        std::copy (buf.getReadPointer (0), buf.getReadPointer (0) + n, out.begin() + done);
+    }
+    return out;
+}
+
+std::vector<float> expectedSynth (const CantorAudioProcessor& p, bool musical, double bpm)
+{
+    const auto* t = p.getTake();
+    MidiExportOptions o;
+    o.mode = musical ? MidiExportOptions::Mode::musical : MidiExportOptions::Mode::faithful;
+    o.bpm = bpm;
+    o.offsetSeconds = (double) t->timelineStart / t->sampleRate;
+    o.scale = p.getScale();
+    return renderMidiPreview (notesToMidi (t->analysis.track, p.getNotes(), (int64_t) t->audio.size(), o), t->sampleRate, o.offsetSeconds,
+                              (int64_t) t->audio.size() + (int64_t) t->sampleRate);
+}
+
+float maxDiffOf (const std::vector<float>& a, const std::vector<float>& b, size_t n)
+{
+    float m = 0;
+    for (size_t i = 0; i < std::min ({ n, a.size(), b.size() }); ++i) m = std::max (m, std::abs (a[i] - b[i]));
+    return m;
+}
+}
+
+void* operator new (std::size_t n)
+{
+    if (inAudio) audioAllocs.fetch_add (1);
+    if (void* p = std::malloc (n ? n : 1)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[] (std::size_t n) { return operator new (n); }
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
+
+TEST ("hear midi: output is the synth of the exported notes; off returns the exact vocal; edits/undo/mode/scale/tempo reach it")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "hear.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr || p.getNotes().size() != 5) { CHECK_MSG (false, "no take"); return; }
+    const auto len = (int64_t) p.getTake()->audio.size() + (int64_t) sr;
+    audioAllocs = 0;
+
+    const auto vocal = play (p, head, 0, len);
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    const auto synth = play (p, head, 0, len);
+    const auto want = expectedSynth (p, false, 120.0);
+    CHECK_MSG (maxDiffOf (synth, want, (size_t) len) == 0.0f, "synth differs from renderMidiPreview by %g", maxDiffOf (synth, want, (size_t) len));
+    for (int k = 0; k < 5; ++k)
+        CHECK_MSG (std::abs (pitchAt (synth, sr, 0.3 + 0.6 * k, 0.6 + 0.6 * k) - fiveKeys[k]) < 0.1, "note %d plays %.2f", k, pitchAt (synth, sr, 0.3 + 0.6 * k, 0.6 + 0.6 * k));
+    p.setMidiPreview (false, false);
+    const auto back = play (p, head, 0, len);
+    CHECK_MSG (maxDiffOf (back, vocal, (size_t) len) == 0.0f, "vocal after Hear MIDI off differs by %g", maxDiffOf (back, vocal, (size_t) len));
+
+    // edits and undo (the editor timer calls updateMidiPreview; here we call it)
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    CHECK (p.applyEdit ([] (NoteList& n) { n[1].pitchShift = 3.0; n[3].muted = true; return true; }));
+    p.updateMidiPreview();
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    const auto edited = play (p, head, 0, len);
+    CHECK_MSG (std::abs (pitchAt (edited, sr, 0.9, 1.2) - 63.0) < 0.1 && rmsSec (edited, sr, 2.05, 2.35) == 0.0, "edit: note 1 at %.2f, muted note rms %g",
+               pitchAt (edited, sr, 0.9, 1.2), rmsSec (edited, sr, 2.05, 2.35));
+    CHECK (p.undo());
+    p.updateMidiPreview();
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    CHECK_MSG (maxDiffOf (play (p, head, 0, len), synth, (size_t) len) == 0.0f, "after undo the synth is not the original");
+
+    // musical mode, scale and host tempo
+    p.setScale ({ Scale::Type::custom, 0, (uint16_t) (1 << 7) }); // G only
+    p.setMidiPreview (true, true);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    head.bpm = 87.5;
+    play (p, head, 0, 512); // the host reports the new tempo
+    p.updateMidiPreview();
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    const auto musical = play (p, head, 0, len);
+    CHECK_MSG (maxDiffOf (musical, expectedSynth (p, true, 87.5), (size_t) len) == 0.0f, "musical preview is not the musical export at 87.5 bpm");
+    CHECK_MSG (std::abs (std::fmod (pitchAt (musical, sr, 0.3, 0.6), 12.0) - 7.0) < 0.1, "G-only scale plays %.2f", pitchAt (musical, sr, 0.3, 0.6));
+    p.setMidiPreview (false, false);
+    CHECK_MSG (maxDiffOf (play (p, head, 0, len), vocal, (size_t) len) == 0.0f, "vocal not restored after musical preview");
+    CHECK_MSG (audioAllocs.load() == 0, "%d allocations on the audio thread", audioAllocs.load());
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("hear midi: song position, outside the take, preview Play, toggling mid-note")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "hear2.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    const auto takeLen = (int64_t) p.getTake()->audio.size();
+
+    // Host plays past the take: the vocal path passes host input outside the take; Hear MIDI?
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    const auto host = play (p, head, 0, takeLen + 2 * (int64_t) sr, true, 0.25f);
+    const double passAfter = rmsSec (host, sr, (double) takeLen / sr + 0.05, (double) takeLen / sr + 0.95);
+    const double passLater = rmsSec (host, sr, (double) takeLen / sr + 1.05, (double) takeLen / sr + 1.95);
+    std::printf ("    host input in the 1 s after the take: rms %.3f (vocal path passes 0.25), after that %.3f\n", passAfter, passLater);
+    CHECK_MSG (std::abs (passLater - 0.25) < 1e-6, "host input not passed after the preview buffer");
+
+    // preview Play (host stopped)
+    p.setPreviewPosition (0);
+    p.setPreviewPlaying (true);
+    int64_t stoppedAt = -1;
+    play (p, head, 0, takeLen + 2 * (int64_t) sr, false, 0.0f, [&] (int64_t done) { if (stoppedAt < 0 && ! p.isPreviewPlaying()) stoppedAt = done; });
+    std::printf ("    preview Play stopped %.3f s after the take end (vocal stops at the end)\n", (double) (stoppedAt - takeLen) / sr);
+
+    // toggle on/off mid-note during host playback: size of the jump at the switch
+    p.setMidiPreview (false, false);
+    const int64_t sw = (int64_t) (0.45 * sr) / 512 * 512, sw2 = (int64_t) (1.05 * sr) / 512 * 512;
+    const auto x = play (p, head, 0, (int64_t) (1.5 * sr), true, 0.0f, [&] (int64_t done)
+    {
+        if (done == sw) p.setMidiPreview (true, false);
+        if (done == sw2) p.setMidiPreview (false, false);
+    });
+    const float steady = std::max (stepIn (x, sr, 0.3, 0.44), stepIn (x, sr, 0.5, 0.6));
+    const float jump1 = std::abs (x[(size_t) sw] - x[(size_t) sw - 1]), jump2 = std::abs (x[(size_t) sw2] - x[(size_t) sw2 - 1]);
+    std::printf ("    toggle mid-note: jump %.3f on, %.3f off (largest normal step %.3f)\n", jump1, jump2, steady);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("hear midi: editor open keeps the preview current (rate change, new take), reopen restores toggle and mode")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "hear3.wav");
+    const auto g = wavOf (five (sr, 400.0), sr, "hear4.wav"); // +4 st
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    ed->setVisible (true);
+    juce::TextButton* hear = nullptr;
+    juce::ComboBox* mode = nullptr;
+    for (auto* c : ed->getChildren())
+    {
+        if (auto* b = dynamic_cast<juce::TextButton*> (c); b && b->getButtonText() == "Hear MIDI") hear = b;
+        if (auto* m = dynamic_cast<juce::ComboBox*> (c); m && m->getItemText (0) == "Faithful") mode = m;
+    }
+    if (! hear || ! mode) { CHECK_MSG (false, "no Hear MIDI button or mode box"); return; }
+    mode->setSelectedId (2, juce::sendNotificationSync);
+    hear->triggerClick();
+    pump (100);
+    CHECK_MSG (p.isMidiPreview() && p.isMidiPreviewMusical(), "Hear MIDI click: on %d musical %d", (int) p.isMidiPreview(), (int) p.isMidiPreviewMusical());
+
+    // rate change with the editor open: the timer re-renders
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    settleProc (p, 48000.0);
+    pump (200);
+    auto len = (int64_t) p.getTake()->audio.size();
+    auto x = play (p, head, 0, len);
+    CHECK_MSG (maxDiffOf (x, expectedSynth (p, true, 120.0), (size_t) len) == 0.0f, "editor open: preview not re-rendered at 48 kHz");
+
+    // new take with the editor open
+    p.loadAudioFile (g);
+    settleProc (p, 48000.0);
+    pump (200);
+    x = play (p, head, 0, (int64_t) p.getTake()->audio.size());
+    CHECK_MSG (std::abs (pitchAt (x, 48000.0, 0.3, 0.6) - 61.0) < 0.1, "editor open: new take preview plays %.2f, want 61", pitchAt (x, 48000.0, 0.3, 0.6));
+
+    // close and reopen
+    ed.reset();
+    ed.reset (p.createEditor());
+    for (auto* c : ed->getChildren())
+    {
+        if (auto* b = dynamic_cast<juce::TextButton*> (c); b && b->getButtonText() == "Hear MIDI") hear = b;
+        if (auto* m = dynamic_cast<juce::ComboBox*> (c); m && m->getItemText (0) == "Faithful") mode = m;
+    }
+    CHECK_MSG (hear->getToggleState() && mode->getSelectedId() == 2, "reopened: toggle %d mode %d", (int) hear->getToggleState(), mode->getSelectedId());
+    hear->triggerClick();
+    pump (50);
+    CHECK (! p.isMidiPreview());
+    ed.reset();
+    p.releaseResources();
+    f.deleteFile();
+    g.deleteFile();
+}
+
+TEST ("hear midi: many re-renders while the audio thread plays - no leak, no crash, audio thread never allocates")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "hear5.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    std::atomic<bool> stop { false };
+    std::atomic<int> blocks { 0 }, nonFinite { 0 };
+    audioAllocs = 0;
+    std::thread audio ([&]
+    {
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> buf (1, 512);
+        int64_t pos = 0;
+        while (! stop.load())
+        {
+            buf.clear();
+            head.playing = true;
+            head.pos = pos;
+            inAudio = true;
+            p.processBlock (buf, midi);
+            inAudio = false;
+            for (int i = 0; i < 512; ++i) nonFinite += ! std::isfinite (buf.getSample (0, i));
+            pos = (pos + 512) % (int64_t) (3.0 * sr);
+            ++blocks;
+        }
+    });
+    const auto before = mstats().bytes_used;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int k = 0; k < 200; ++k)
+    {
+        p.applyEdit ([k] (NoteList& n) { n[0].pitchShift = (k % 7) * 0.5; return true; });
+        p.updateMidiPreview();
+        p.waitForMidiPreview (5000); // rendered on the preview thread
+        pump (1);
+    }
+    const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+    stop = true;
+    audio.join();
+    p.updateMidiPreview();
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    p.applyEdit ([] (NoteList& n) { n[0].pitchShift = 0.25; return true; });
+    p.updateMidiPreview(); // a publish with the audio thread idle frees every retired buffer
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    const auto after = mstats().bytes_used;
+    std::printf ("    200 re-renders in %.0f ms while %d blocks played; heap %+.1f MB; %d non-finite samples; %d audio allocations\n",
+                 ms, blocks.load(), ((double) after - (double) before) / 1e6, nonFinite.load(), audioAllocs.load());
+    CHECK_MSG ((double) after - (double) before < 10e6, "heap grew %.1f MB over 200 re-renders", ((double) after - (double) before) / 1e6);
+    CHECK (nonFinite.load() == 0 && audioAllocs.load() == 0);
+    p.setMidiPreview (false, false);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("hear midi: re-render cost on the message thread for a 5 min take (each edit / drag step)")
+{
+    const double sr = 44100.0;
+    std::vector<Sung> parts;
+    for (int k = 0; k < 300; ++k) parts.push_back ({ 0.2 + 1.0 * k, 0.7, [k] (double t) { return hzOf (55 + k % 12 + 0.3 * std::sin (2 * M_PI * 5.5 * t)); } });
+    const auto f = wavOf (sing (sr, 301.0, parts), sr, "hearlong.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    double worst = 0;
+    for (int k = 0; k < 3; ++k)
+    {
+        p.applyEdit ([k] (NoteList& n) { n[10].pitchShift = k + 1.0; return true; });
+        const auto t0 = std::chrono::steady_clock::now();
+        p.updateMidiPreview();
+        worst = std::max (worst, std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count());
+        p.waitForMidiPreview (5000); // rendered on the preview thread, not timed
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    p.updateMidiPreview(); // nothing changed: the key compare only
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    const double idle = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+    std::printf ("    5 min take, %zu notes: re-render after an edit %.0f ms on the message thread; unchanged check %.2f ms (every 33 ms timer tick)\n",
+                 p.getNotes().size(), worst, idle);
+    CHECK_MSG (worst < 1000, "%.0f ms", worst);
+    p.setMidiPreview (false, false);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+// =========================================================================================
 // Defect reproductions (run with "defect"; registered disabled in CTest)
 // =========================================================================================
-TEST ("defect: tempo below ~3.58 bpm overflows the 24-bit tempo meta event (plugin accepts host bpm > 1)")
+TEST ("defect: Hear MIDI with the editor closed - rate change leaves a stale preview (old rate, wrong pitch/position)")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "hear6.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    p.setMidiPreview (true, false); // then the editor is closed: nobody calls updateMidiPreview
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    settleProc (p, 48000.0);
+    for (int i = 0; i < 10; ++i) pump (40); // the processor timer queues the re-render
+    p.waitForMidiPreview (5000);
+    const auto len = (int64_t) p.getTake()->audio.size();
+    const auto x = play (p, head, 0, len);
+    const double pitch = pitchAt (x, 48000.0, 0.3, 0.6);
+    CHECK_MSG (std::abs (pitch - 57.0) < 0.1 && maxDiffOf (x, expectedSynth (p, false, 120.0), (size_t) len) == 0.0f,
+               "after 44.1 -> 48 kHz the preview plays %.2f (want 57) and is not the 48 kHz render", pitch);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("defect: Hear MIDI with the editor closed - a new take keeps playing the old take's synth")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "hear7.wav");
+    const auto g = wavOf (five (sr, 400.0), sr, "hear8.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000); // rendered on the preview thread
+    p.loadAudioFile (g); // e.g. a Transfer capture finishing while the editor is closed
+    for (int i = 0; i < 300 && (p.getNotes().empty() || std::abs (p.getNotes()[0].originalPitch - 61.0) > 0.5); ++i) pump (20);
+    settleProc (p, sr);
+    for (int i = 0; i < 10; ++i) pump (40); // the processor timer queues the re-render
+    p.waitForMidiPreview (5000);
+    const auto x = play (p, head, 0, (int64_t) p.getTake()->audio.size());
+    CHECK_MSG (std::abs (pitchAt (x, sr, 0.3, 0.6) - 61.0) < 0.1, "new take (61) but the preview plays %.2f", pitchAt (x, sr, 0.3, 0.6));
+    p.releaseResources();
+    f.deleteFile();
+    g.deleteFile();
+}
+
+TEST ("fixed (QA S4): tempo below ~3.58 bpm overflows the 24-bit tempo meta event (plugin accepts host bpm > 1)")
 {
     MidiExportOptions o;
     o.bpm = 2.0;
@@ -830,7 +1330,7 @@ TEST ("defect: tempo below ~3.58 bpm overflows the 24-bit tempo meta event (plug
     CHECK_MSG (bpm >= 3.58 && std::abs (on - 10.0) < 0.001, "2 bpm (clamped to a tempo SMF can hold) written as %.3f bpm; note at 10 s reads back at %.3f s", bpm, on);
 }
 
-TEST ("defect: bpm <= 0 (cantor_cli --bpm 0 / --bpm abc / negative) writes a broken file")
+TEST ("fixed (QA S4): bpm <= 0 (cantor_cli --bpm 0 / --bpm abc / negative) writes a broken file")
 {
     for (double bpm : { 0.0, -60.0 })
     {

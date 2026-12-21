@@ -80,8 +80,10 @@ public:
     void setMidiPreview (bool on, bool musical);
     bool isMidiPreview() const { return midiPreviewOn.load(); }
     bool isMidiPreviewMusical() const { return midiPreviewMusical; }
-    /** Message thread, called regularly: re-renders the preview when notes, mode, tempo or scale changed. */
+    /** Message thread (the processor's timer calls it while on): queues a re-render on the preview
+        thread when the take, notes, mode, tempo or scale changed. waitForMidiPreview: tests only. */
     void updateMidiPreview();
+    bool waitForMidiPreview (int timeoutMs);
     double getProcessingSampleRate() const { return getSampleRate() > 0 ? getSampleRate() : 44100.0; }
 
     static constexpr int stateVersion = 1;
@@ -91,10 +93,27 @@ private:
     void notesChanged();
 
     TakeEngine engine;
-    Published<RenderedTake> midiPreview;
+    /** The synth render of one take's notes; played only while it belongs to the current take. */
+    struct MidiPreviewBuffer : RenderedTake { uint64_t takeSerial = 0; };
+    struct MidiPreviewKey
+    {
+        std::shared_ptr<const TakeData> take; // held, so a new take can never reuse the address
+        uint64_t takeSerial = 0;
+        cantor::NoteList notes;
+        bool musical = false;
+        double bpm = 0.0;
+        uint32_t scale = 0;
+        bool operator== (const MidiPreviewKey& o) const
+        {
+            return take == o.take && takeSerial == o.takeSerial && notes == o.notes && musical == o.musical && bpm == o.bpm && scale == o.scale;
+        }
+    };
+    Published<MidiPreviewBuffer> midiPreview; // published only by the preview thread; declared first so it outlives the thread
+    class MidiPreviewThread;
+    std::unique_ptr<MidiPreviewThread> midiPreviewThread;
     std::atomic<bool> midiPreviewOn { false };
+    std::atomic<uint64_t> takeSerial { 0 };   // bumped whenever `take` changes (load, transfer, rate change, restore)
     bool midiPreviewMusical = false;
-    struct MidiPreviewKey { const TakeData* take = nullptr; cantor::NoteList notes; bool musical = false; double bpm = 0.0; uint32_t scale = 0; bool operator== (const MidiPreviewKey& o) const { return take == o.take && notes == o.notes && musical == o.musical && bpm == o.bpm && scale == o.scale; } };
     MidiPreviewKey midiPreviewKey;
 
     // Message thread.
