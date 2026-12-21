@@ -505,13 +505,14 @@ TEST ("fixed (a1aa3b3): re-arm within one timer tick of a stop, worker idle - re
 }
 
 // Recordings back to back while the worker is busy rendering: every one must end up on disk at its
-// own length, and the last one shown whole. `count` recordings, `gapMs` between stop and re-arm.
-static void busyReArm (int count, int gapMs, int reps, bool restoreAfter = false, bool checkSaved = true)
+// own length, the last one shown whole (or the restored take after a restore), and no earlier
+// (set-aside or orphaned) recording is ever shown. `count` recordings, `gapMs` between stop and re-arm.
+static void busyReArm (int count, int gapMs, int reps, bool restoreAfter = false)
 {
     const double sr = 44100.0;
-    static const auto longTake = phrase (sr, 240.0, 9);
+    static const auto longTake = phrase (sr, 120.0, 9);
     static const auto longFile = wavOf (longTake, sr, "busy.wav");
-    int lost = 0, wrongShown = 0, notBusy = 0;
+    int lost = 0, wrongShown = 0, earlierShown = 0, notBusy = 0;
     for (int rep = 0; rep < reps; ++rep)
     {
         Head head;
@@ -522,53 +523,76 @@ static void busyReArm (int count, int gapMs, int reps, bool restoreAfter = false
         juce::MemoryBlock state;
         p.getStateInformation (state);
         const auto before = TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav");
-        for (int k = 0; k < 3; ++k) p.applyEdit ([k] (NoteList& n) { for (auto& q : n) q.pitchShift = k + 1.0; return true; }); // renders queued
+        for (int k = 0; k < 6; ++k) p.applyEdit ([k] (NoteList& n) { for (auto& q : n) q.pitchShift = k + 1.0; return true; }); // renders queued: the worker stays busy
         pump (30);
         std::vector<size_t> expect;
+        std::vector<int64_t> starts;
         const TakeData* shownBefore = p.getTake();
         for (int r = 0; r < count; ++r)
         {
             const double secs = 1.0 + 0.25 * r;
             const auto x = voiceOf (sr, secs, [r] (double t) { return t < 0.1 ? 0.0 : hzOf (60 + 2 * r); });
-            record (p, head, x, (int64_t) ((10 + 10 * r) * sr));
+            starts.push_back ((int64_t) ((10 + 10 * r) * sr));
+            record (p, head, x, starts.back());
             expect.push_back ((x.size() + 511) / 512 * 512);
             if (r + 1 < count) { if (gapMs > 0) pump (gapMs); else if (rep % 2) pump (rep); }
         }
-        notBusy += p.getTake() != shownBefore; // the worker took a recording before the last one ended
+        notBusy += p.getTake() != shownBefore; // the worker finished its renders before the last recording ended
         if (restoreAfter) { pump (40); p.setStateInformation (state.getData(), (int) state.getSize()); }
-        const auto lastStart = (int64_t) ((10 + 10 * (count - 1)) * sr);
-        bool shown = restoreAfter || waitTake (p, [&] (const TakeData& t) { return t.timelineStart == lastStart && t.audio.size() == expect.back(); }, 60000);
-        for (int i = 0; i < 150; ++i) pump (20);
-        if (restoreAfter) shown = p.getTake() != nullptr && p.getTake()->audio.size() == longTake.size();
-        wrongShown += ! shown;
+
         std::vector<int64_t> lengths;
-        for (auto& f : TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+        bool shown = false, earlier = false, lastSeen = false;
+        auto onDisk = [&]
         {
-            if (before.contains (f)) continue;
-            juce::AudioFormatManager fm;
-            fm.registerBasicFormats();
-            if (std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f)); rd) lengths.push_back (rd->lengthInSamples);
+            lengths.clear();
+            for (auto& f : TakeEngine::takesFolder().findChildFiles (juce::File::findFiles, false, "*.wav"))
+            {
+                if (before.contains (f)) continue;
+                juce::AudioFormatManager fm;
+                fm.registerBasicFormats();
+                if (std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (f)); rd) lengths.push_back (rd->lengthInSamples);
+            }
+            for (auto e : expect)
+                if (std::find (lengths.begin(), lengths.end(), (int64_t) e) == lengths.end()) return false;
+            return true;
+        };
+        for (int w = 0; w < 30000; w += 20)
+        {
+            pump (20);
+            if (const auto* t = p.getTake())
+            {
+                // An earlier recording may be shown if the worker took it in time, but never after the
+                // last one (or the restore): a set-aside or orphaned recording is saved, not shown.
+                for (int r = 0; r + 1 < count; ++r) earlier = earlier || (lastSeen && t->timelineStart == starts[(size_t) r]);
+                shown = restoreAfter ? (t->timelineStart != starts.back() && t->audio.size() == longTake.size())
+                                     : (t->timelineStart == starts.back() && t->audio.size() == expect.back() && ! p.getNotes().empty());
+                lastSeen = lastSeen || shown;
+            }
+            if (shown && w % 200 == 0 && onDisk()) { pump (200); break; } // a little longer: nothing else may replace it
         }
+        if (const auto* t = p.getTake())
+            shown = shown && (restoreAfter ? t->audio.size() == longTake.size() : t->timelineStart == starts.back());
+        wrongShown += ! shown;
+        earlierShown += earlier;
+        const bool all = onDisk();
         juce::String have;
         for (auto l : lengths) have << (double) l / sr << " ";
-        for (size_t r = 0; r < expect.size(); ++r)
-            if (std::find (lengths.begin(), lengths.end(), (int64_t) expect[r]) == lengths.end())
-            {
-                std::printf ("    rep %d: recording %zu of %d (%.2f s) not on disk; new files (s): %s; status '%s'\n", rep, r + 1, count, expect[r] / sr, have.toRawUTF8(), p.getStatus().toRawUTF8());
-                ++lost;
-            }
+        if (! all || ! shown || earlier)
+            std::printf ("    rep %d: on disk (s): %s; expected all of %d; shown ok %d; an earlier recording shown after it %d; status '%s'\n", rep, have.toRawUTF8(), count, (int) shown, (int) earlier, p.getStatus().toRawUTF8());
+        lost += ! all;
         p.releaseResources();
     }
-    std::printf ("    %d x %d recordings %d ms apart, worker busy rendering: %d lost, %d reps with the wrong take shown, %d reps where the worker was free early\n", reps, count, gapMs, lost, wrongShown, notBusy);
-    CHECK (wrongShown == 0 && (! checkSaved || lost == 0));
+    std::printf ("    %d x %d recordings %d ms apart, worker busy rendering: %d reps lost a recording, %d wrong take shown, %d showed an earlier recording after the last, %d reps where a render finished before the last stop\n",
+                 reps, count, gapMs, lost, wrongShown, earlierShown, notBusy);
+    CHECK (lost == 0 && wrongShown == 0 && earlierShown == 0);
+    // notBusy is informational: a render can finish (and replace the shown take) while others are still
+    // queued, so it over-counts. Sensitivity checked against a1aa3b3, where every call loses a recording.
 }
 
-TEST ("capture: busy worker - A then B re-armed at once, B shown whole")       { busyReArm (2, 0, 2, false, false); }
-TEST ("capture: busy worker - A, B, C re-armed at once, C shown whole; a restore after A, B wins") { busyReArm (3, 0, 2, false, false); busyReArm (2, 0, 1, true, false); }
-TEST ("defect: busy worker - A then B re-armed at once: A never saved (BL-354 under load; finish job of A replaced by B's)") { busyReArm (2, 0, 4); }
-TEST ("defect: busy worker - A then B re-armed after 150 ms: A never saved") { busyReArm (2, 150, 3); }
-TEST ("defect: busy worker - A, B, C re-armed at once: A saved as orphan, B never saved") { busyReArm (3, 0, 4); }
-TEST ("defect: busy worker - A, B re-armed, then a restore: A never saved") { busyReArm (2, 0, 3, true); }
+// BL-354 under load (fixed in c8edbbb): A's finish job replaced by B's while the worker renders.
+TEST ("capture: busy worker - A then B re-armed at once / after 150 ms: both saved, B shown") { busyReArm (2, 0, 2); busyReArm (2, 150, 1); }
+TEST ("capture: busy worker - A, B, C re-armed at once: A and B saved (orphans), never shown; C shown") { busyReArm (3, 0, 2); }
+TEST ("capture: busy worker - A, B re-armed, then a restore: both saved, the restore wins") { busyReArm (2, 0, 1, true); }
 
 TEST ("capture: recording while a long render runs - live view keeps up after, take complete")
 {
@@ -1044,16 +1068,22 @@ int main (int argc, char** argv)
         scratch().deleteRecursively();
         return 0;
     }
-    const char* filter = argc > 1 ? argv[1] : nullptr;
-    int run = 0;
+    // qa_live --shard k/n: every n-th test (from k) of the non-defect tests, for parallel CTest runs.
+    int shard = 0, shards = 1;
+    const bool sharded = argc > 2 && std::strcmp (argv[1], "--shard") == 0 && std::sscanf (argv[2], "%d/%d", &shard, &shards) == 2 && shards > 0;
+    const char* filter = argc > 1 && ! sharded ? argv[1] : nullptr;
+    int run = 0, index = -1;
     for (auto& c : cantor_test::registry())
     {
         const bool defect = std::strncmp (c.name, "defect", 6) == 0;
         if (filter ? ! std::strstr (c.name, filter) : defect)
             continue;
+        if (sharded && ++index % shards != shard)
+            continue;
         const int before = cantor_test::failures();
+        const auto t0 = std::chrono::steady_clock::now();
         c.fn();
-        std::printf ("%s %s\n", cantor_test::failures() == before ? "[ OK ]" : "[FAIL]", c.name);
+        std::printf ("%s %s (%.1f s)\n", cantor_test::failures() == before ? "[ OK ]" : "[FAIL]", c.name, ms (t0) / 1000.0);
         std::fflush (stdout);
         ++run;
     }

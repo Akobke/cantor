@@ -235,7 +235,10 @@ target_link_libraries(qa_live PRIVATE
     PUBLIC
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
-add_test(NAME qa_live COMMAND qa_live)
-set_tests_properties(qa_live PROPERTIES TIMEOUT 900 PROCESSORS 2)  # recording tests pace a worker + message loop
+# Two shards (every other test) so the ~105 s suite runs in parallel; each paces a worker + message loop.
+foreach(shard 0 1)
+    add_test(NAME qa_live_${shard} COMMAND qa_live --shard ${shard}/2)
+    set_tests_properties(qa_live_${shard} PROPERTIES TIMEOUT 600 PROCESSORS 2)
+endforeach()
 add_test(NAME qa_live_defects COMMAND qa_live defect)
-set_tests_properties(qa_live_defects PROPERTIES TIMEOUT 900 PROCESSORS 2)
+set_tests_properties(qa_live_defects PROPERTIES DISABLED TRUE TIMEOUT 900)  # no open defects: an empty run fails

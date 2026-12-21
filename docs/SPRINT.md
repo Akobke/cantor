@@ -221,3 +221,5 @@ QA on a1aa3b3: idle-worker re-arm fixed; under load (worker rendering) A was sti
 B's finish replaced A's job while A sat set aside (P2). Fixed: a finish job first saves any older
 set-aside recording to disk (as an orphan), then takes its own. QA's busy-worker repros (2 and 3
 re-arms at 0 ms, 150 ms, restore after) all pass with 0 lost; `qa_live_defects` enabled. ctest 26/26.
+QA on c8edbbb: accept, BL-354 closed (busy-worker guards fail on a1aa3b3, pass now). qa_live sharded
+(qa_live_0/1, ~55 s each instead of ~235 s for live + defects). New P3 → BL-357.
