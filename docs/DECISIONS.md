@@ -83,3 +83,13 @@ against, is quiet. So:
 Corpus (14 files + 2 user vocals): voice-like audio without a note 17.9 % → 10.9 %; user's vocal
 110 → 10 blocks of 1183; breath-in FX still 1 note. Cost: consonant audio inside notes 21 % → 31 %
 (notes reach a little further into consonants; unvoiced frames there are copied, not shifted).
+
+## D-012 Hum-to-MIDI export: one channel, keys + pitch bend, song-position timing
+`core/MidiExport` turns the edited notes into a format-0 Standard MIDI File (960 ppq, host tempo and
+time signature, RPN bend range 2 st). Unmuted notes in output time (after timing edits) at their
+edited pitch. Velocity from each note's peak level, 0 dB → 127, −30 dB → 30, relative to the
+loudest note. Faithful: key = nearest semitone, pitch bend (every 10 ms, changes ≥ 1 cent) carries
+cents, drift, vibrato and slides. Musical: key = nearest in Key/Scale, start/end quantised to 1/16 at
+the host tempo (strength 1), bend keeps only expression around the note centre; notes squeezed by
+quantising end where the next begins. Time 0 = song start (take's timeline position), so a clip
+placed at the song start lines up with the vocal. Single tempo; tempo maps are BL-284.

@@ -3,6 +3,7 @@
 #include <JuceHeader.h>
 
 #include "TakeEngine.h"
+#include "cantor/MidiExport.h"
 
 /** Host integration: transfer (capture) of host input, playback of the rendered take at
     the host timeline position, preview transport for standalone use, and state. The note
@@ -68,6 +69,11 @@ public:
     int64_t getPlayheadPosition() const { return playhead.load(); }
 
     juce::String getStatus() const;
+
+    /** Hum-to-MIDI (BL-340): the take's edited notes as a Standard MIDI File, at the host tempo, with
+        notes placed at their song position (time 0 = song start). Empty without a take. */
+    std::vector<uint8_t> exportMidi (bool musical) const;
+    double getHostBpm() const { return hostBpm.load(); }
     double getProcessingSampleRate() const { return getSampleRate() > 0 ? getSampleRate() : 44100.0; }
 
     static constexpr int stateVersion = 1;
@@ -99,6 +105,8 @@ private:
     std::atomic<bool> transferArmed { false }, capturing { false }, captureEnded { false }, captureOverflow { false };
     std::atomic<int64_t> captureStart { 0 };
     std::atomic<bool> previewPlaying { false };
+    std::atomic<double> hostBpm { 120.0 };
+    std::atomic<int> hostNumerator { 4 }, hostDenominator { 4 };
     std::atomic<int64_t> previewPosition { 0 }, playhead { 0 };
 
     // Audio thread only.

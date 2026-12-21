@@ -4,9 +4,12 @@
 //   cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]
 //                     [--move note seconds] [--stretch note factor]   (repeatable)
 //   cantor_cli bench <file-or-dir>...
+//   cantor_cli midi <in> <out.mid> [--bpm N] [--musical root 0-11 major|minor] [--grid beats] [--strength 0..1]
 
+#include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 
+#include "cantor/MidiExport.h"
 #include "cantor/PitchDetector.h"
 #include "cantor/Resynth.h"
 
@@ -229,6 +232,51 @@ namespace
     }
 }
 
+namespace
+{
+    /** Hum-to-MIDI from a file; the written file is read back with JUCE's own MIDI reader as a check. */
+    int midiCommand (const juce::File& in, const juce::File& out, const juce::StringArray& args)
+    {
+        const auto a = readMono (in);
+        if (a.mono.empty()) { std::fprintf (stderr, "cannot read %s\n", in.getFullPathName().toRawUTF8()); return 1; }
+        const auto an = cantor::analyse (a.mono.data(), (int64_t) a.mono.size(), a.sampleRate);
+        cantor::MidiExportOptions o;
+        for (int i = 3; i < args.size(); ++i)
+        {
+            if (args[i] == "--bpm" && i + 1 < args.size()) o.bpm = args[++i].getDoubleValue();
+            else if (args[i] == "--grid" && i + 1 < args.size()) o.gridBeats = args[++i].getDoubleValue();
+            else if (args[i] == "--strength" && i + 1 < args.size()) o.quantiseStrength = args[++i].getDoubleValue();
+            else if (args[i] == "--musical" && i + 2 < args.size())
+            {
+                o.mode = cantor::MidiExportOptions::Mode::musical;
+                o.scale = { args[i + 2] == "minor" ? cantor::Scale::Type::minor : cantor::Scale::Type::major, args[i + 1].getIntValue() };
+                i += 2;
+            }
+        }
+        const auto notes = cantor::notesToMidi (an.track, an.notes, (int64_t) a.mono.size(), o);
+        const auto bytes = cantor::writeMidiFile (notes, o);
+        out.deleteFile();
+        if (! out.replaceWithData (bytes.data(), bytes.size())) { std::fprintf (stderr, "cannot write\n"); return 1; }
+
+        juce::MidiFile check;
+        juce::MemoryInputStream stream (bytes.data(), bytes.size(), false);
+        if (! check.readFrom (stream)) { std::fprintf (stderr, "JUCE cannot read the file back\n"); return 1; }
+        check.convertTimestampTicksToSeconds();
+        int ons = 0, bends = 0;
+        for (int t = 0; t < check.getNumTracks(); ++t)
+            for (auto* e : *check.getTrack (t))
+            {
+                ons += e->message.isNoteOn();
+                bends += e->message.isPitchWheel();
+            }
+        std::printf ("%zu notes, %d note-ons and %d bends read back by JUCE, %.2f s\n", notes.size(), ons, bends, check.getLastTimestamp());
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        for (const auto& n : notes)
+            std::printf ("  %7.3f - %7.3f  %-2s%d  vel %3d  bends %zu\n", n.start, n.end, names[n.key % 12], n.key / 12 - 1, n.velocity, n.bends.size());
+        return ons == (int) notes.size() ? 0 : 1;
+    }
+}
+
 int main (int argc, char** argv)
 {
     juce::StringArray args;
@@ -239,12 +287,14 @@ int main (int argc, char** argv)
         return analyseCommand (juce::File (args[1]));
     if (args.size() >= 3 && args[0] == "render")
         return renderCommand (juce::File (args[1]), juce::File (args[2]), args);
+    if (args.size() >= 3 && args[0] == "midi")
+        return midiCommand (juce::File (args[1]), juce::File (args[2]), args);
     if (args.size() >= 2 && args[0] == "bench")
     {
         args.remove (0);
         return benchCommand (args);
     }
 
-    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n                 [--move note seconds] [--stretch note factor]\n  cantor_cli bench <file-or-dir>...\n");
+    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n                 [--move note seconds] [--stretch note factor]\n  cantor_cli bench <file-or-dir>...\n  cantor_cli midi <in> <out.mid> [--bpm N] [--musical root major|minor] [--grid beats] [--strength 0..1]\n");
     return 2;
 }

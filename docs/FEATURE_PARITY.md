@@ -126,10 +126,10 @@ Last review: Sprint 3 (2026-12-20).
 ## 13.8 Hum-to-MIDI Studio (differentiator)
 | Feature | Reference | Status | Tests | Known limitations | Planned | QA |
 |---|---|---|---|---|---|---|
-| Vocal-to-MIDI from analysed audio | Audio-to-MIDI export | Not Started | — | — | M7 BL-340 | — |
-| MIDI drag-and-drop to DAW | Drag MIDI | Not Started | — | — | M7 BL-341 | — |
-| Pitch bend, velocity, expression data | — | Not Started | — | — | M7 BL-340 | — |
-| Faithful / Musical / Creative modes | — | Not Started | — | — | M7 BL-342, M10 BL-351 | — |
+| Vocal-to-MIDI from analysed audio | Audio-to-MIDI export | QA Testing | MidiTests, qa_plugin_integration | Single tempo; one channel | Sprint 4 BL-340 | pending |
+| MIDI drag-and-drop to DAW | Drag MIDI | QA Testing | manual (Live) | Drag not automatable | Sprint 4 BL-341 | pending |
+| Pitch bend, velocity, expression data | — | QA Testing | MidiTests | Bend range fixed at 2 st; no CC expression yet | Sprint 4 BL-340 | pending |
+| Faithful / Musical / Creative modes | — | QA Testing (Faithful, Musical) | MidiTests | Creative not started; grid fixed at 1/16 | Sprint 4 BL-342, M10 BL-351 | pending |
 | Live mic capture, low latency, live display | — (differentiator) | Not Started | — | — | M7 BL-344 | — |
 | Sensitivity, monitoring, record/playback, takes | — | Not Started | — | — | M7 BL-345 | — |
 | Onset/offset, legato/staccato, vibrato, bends, slides, confidence | — | Implemented (offline analysis) | AnalysisTests | Not streaming | M7 BL-346 | — |
@@ -151,7 +151,7 @@ Last review: Sprint 3 (2026-12-20).
 | Host transport sync, sample-accurate position | Transport sync | Verified (Live 12) | qa_plugin_integration | Other hosts untested | M6 BL-384 | Sprint 2–3 |
 | Audio import | Import | Verified (WAV) | qa_plugin_integration | Formats untested beyond WAV | M6 BL-381 | Sprint 2 |
 | Audio export, offline render | Render/export | Not Started | — | — | M6 BL-047, 382 | — |
-| MIDI import / export | MIDI files | Not Started | — | — | M7 BL-340, BL-383 | — |
+| MIDI import / export | MIDI files | QA Testing (export) | MidiTests | Import not started | Sprint 4 BL-340, BL-383 | pending |
 | Project interchange | — | Not Started | — | — | M10 BL-385 | — |
 
 ## 13.10 Formats and compatibility

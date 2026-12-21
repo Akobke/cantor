@@ -162,3 +162,13 @@ Leftovers BL-110/111 (P3).
 Added epics E10–E21 (BL-200 … BL-470) with dependencies and priorities, milestone roadmap M5–M10 in
 PRD, and `docs/FEATURE_PARITY.md`. No implementation. Stale statuses fixed: BL-024, 032, 033 done
 (QA suites already cover them). E9 items folded into the new epics.
+
+# Sprint 4 — M7 Hum-to-MIDI (user chose M7 first)
+Goal: the analysed vocal becomes editable MIDI in the DAW. Order: offline export (BL-340, 341,
+342 Faithful/Musical) → live capture (BL-344–346) in the next sprints.
+
+| Story | Status | Evidence |
+|---|---|---|
+| BL-340 Vocal-to-MIDI export (keys, velocity, bend, SMF) | review | MidiTests (5), integration "MIDI export at host tempo and song position", JUCE reads back the user's vocal: 120 notes, 3173 bends |
+| BL-341 Drag MIDI into the DAW | review | Needs the user's check in Live (drag cannot be automated) |
+| BL-342 Faithful / Musical modes (Musical uses Key/Scale + host tempo) | review | MidiTests musical: scale snap, grid, half strength, bend excludes offset |

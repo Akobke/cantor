@@ -49,12 +49,19 @@ struct FakeHead : juce::AudioPlayHead
 {
     bool playing = false;
     juce::int64 pos = 0;
+    double bpm = 0.0; // 0: the host reports no tempo
+    int numerator = 4, denominator = 4;
 
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo info;
         info.setIsPlaying (playing);
         info.setTimeInSamples (pos);
+        if (bpm > 0.0)
+        {
+            info.setBpm (bpm);
+            info.setTimeSignature (juce::AudioPlayHead::TimeSignature { numerator, denominator });
+        }
         return info;
     }
 };
@@ -1728,4 +1735,59 @@ int main (int argc, char** argv)
     takes.deleteRecursively();
     std::printf ("%d tests, %d failed checks\n", run, cantor_test::failures());
     return cantor_test::failures() == 0 && run > 0 ? 0 : 1;
+}
+
+// Hum-to-MIDI (BL-340): the plugin's export, read back with JUCE's MIDI reader.
+TEST ("integration: MIDI export at host tempo and song position")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    const auto state = projectWith (file, 1.0, 44100.0, 44100 * 2); // take starts 2 s into the song, notes up 1 st
+    FakeHead head;
+    head.bpm = 90.0;
+    head.numerator = 3;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    restore (p, state);
+    settle (p, 44100.0);
+    const auto* t = p.getTake();
+    if (t == nullptr || p.getNotes().empty()) { CHECK (false); return; }
+    run (p, head, 0, 2048, [] (int, juce::int64) { return 0.0f; }, { { 512 } }, false); // the host reports its tempo
+
+    auto notes = p.getNotes();
+    for (bool musical : { false, true })
+    {
+        const auto bytes = p.exportMidi (musical);
+        juce::MidiFile midi;
+        juce::MemoryInputStream stream (bytes.data(), bytes.size(), false);
+        CHECK_MSG (midi.readFrom (stream), "musical %d: JUCE cannot read the file", (int) musical);
+        juce::MidiMessageSequence tempo;
+        midi.findAllTempoEvents (tempo);
+        juce::MidiMessageSequence sig;
+        midi.findAllTimeSigEvents (sig);
+        int num = 0, den = 0;
+        if (sig.getNumEvents() > 0) sig.getEventPointer (0)->message.getTimeSignatureInfo (num, den);
+        CHECK_MSG (tempo.getNumEvents() == 1 && std::abs (60.0 / tempo.getEventPointer (0)->message.getTempoSecondsPerQuarterNote() - 90.0) < 0.01 && num == 3 && den == 4,
+                   "musical %d: tempo/time signature wrong (%d/%d)", (int) musical, num, den);
+        midi.convertTimestampTicksToSeconds();
+        std::vector<double> ons;
+        for (auto* e : *midi.getTrack (0))
+            if (e->message.isNoteOn()) ons.push_back (e->message.getTimeStamp());
+        CHECK_MSG (ons.size() == notes.size(), "musical %d: %zu notes in the file, %zu shown", (int) musical, ons.size(), notes.size());
+        if (! musical && ! ons.empty())
+            CHECK_MSG (std::abs (ons[0] - (2.0 + (double) notes[0].start / t->sampleRate)) < 0.002, "first note at %.3f s", ons[0]);
+        if (musical)
+            for (double on : ons)
+                CHECK_MSG (std::abs (on / (60.0 / 90.0 / 4.0) - std::round (on / (60.0 / 90.0 / 4.0))) < 0.01, "musical note off the 1/16 grid at %.3f s", on);
+    }
+
+    // A muted note is left out.
+    CHECK (p.applyEdit ([] (cantor::NoteList& n) { n[0].muted = true; return true; }));
+    juce::MidiFile midi;
+    const auto bytes = p.exportMidi (false);
+    juce::MemoryInputStream stream (bytes.data(), bytes.size(), false);
+    CHECK (midi.readFrom (stream));
+    int ons = 0;
+    for (auto* e : *midi.getTrack (0)) ons += e->message.isNoteOn();
+    CHECK_MSG (ons == (int) notes.size() - 1, "%d notes after muting one of %zu", ons, notes.size());
+    file.deleteFile();
 }

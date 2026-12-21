@@ -25,6 +25,59 @@ namespace
         return std::make_unique<juce::PropertiesFile> (o);
     }
     constexpr const char* loadFolderKey = "loadFolder";
+    constexpr const char* midiFolderKey = "midiFolder";
+}
+
+namespace
+{
+    /** Drag this into the DAW to drop the notes as a MIDI clip. */
+    class MidiDragHandle : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        explicit MidiDragHandle (std::function<juce::File()> makeFile) : make (std::move (makeFile))
+        {
+            setTooltip ("Drag into a MIDI track to drop the notes as a clip (MIDI mode as chosen on the left).");
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+        }
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (juce::Colour (0xff3a4050));
+            g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (0.5f), 4.0f);
+            g.setColour (juce::Colour (0xffb8bcc6));
+            g.drawText ("Drag MIDI", getLocalBounds(), juce::Justification::centred);
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragging || e.getDistanceFromDragStart() < 4)
+                return;
+            const auto file = make();
+            if (! file.existsAsFile())
+                return;
+            dragging = true;
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this, [this] { dragging = false; });
+        }
+        void mouseUp (const juce::MouseEvent&) override { dragging = false; }
+
+    private:
+        std::function<juce::File()> make;
+        bool dragging = false;
+    };
+}
+
+bool CantorAudioProcessorEditor::writeMidi (const juce::File& file)
+{
+    const auto bytes = audioProcessor.exportMidi (midiModeBox.getSelectedId() == 2);
+    if (bytes.empty() || audioProcessor.getNotes().empty())
+    {
+        statusLabel.setText ("No notes to export", juce::dontSendNotification);
+        return false;
+    }
+    if (! file.replaceWithData (bytes.data(), bytes.size()))
+    {
+        statusLabel.setText ("Cannot write " + file.getFullPathName(), juce::dontSendNotification);
+        return false;
+    }
+    return true;
 }
 
 CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
@@ -33,8 +86,36 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &transferButton, &loadButton, &playButton, &undoButton, &redoButton,
                                                               &mergeButton, &muteButton, &correctButton, &correctStrength,
                                                               &keyLabel, &keyBox, &scaleBox, &strengthLabel, &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
-                                                              &statusLabel, &noteEditor })
+                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton })
         addAndMakeVisible (c);
+
+    // ---- Hum-to-MIDI export ----------------------------------------------------------------
+    midiModeBox.addItemList ({ "Faithful", "Musical" }, 1);
+    midiModeBox.setSelectedId (1, juce::dontSendNotification);
+    midiModeBox.setTooltip ("MIDI export. Faithful: keys nearest the sung pitch, pitch bend keeps every nuance (bend range 2 st). "
+                            "Musical: keys snapped to the Key/Scale, timing quantised to 1/16 at the host tempo, bend keeps only vibrato and slides.");
+    exportMidiButton.setTooltip ("Save the notes as a MIDI file. Notes sit at their song position, so the file lines up when placed at the start of the song.");
+    exportMidiButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Export MIDI", juce::File (openSettings()->getValue (midiFolderKey)).getChildFile ("Cantor vocal.mid"), "*.mid");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  auto file = fc.getResult();
+                                  if (file == juce::File())
+                                      return;
+                                  file = file.withFileExtension ("mid");
+                                  openSettings()->setValue (midiFolderKey, file.getParentDirectory().getFullPathName());
+                                  if (writeMidi (file))
+                                      statusLabel.setText ("MIDI saved: " + file.getFileName(), juce::dontSendNotification);
+                              });
+    };
+    midiDragHandle = std::make_unique<MidiDragHandle> ([this]
+    {
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("Cantor MIDI").getChildFile ("Cantor vocal.mid");
+        return file.getParentDirectory().createDirectory() && writeMidi (file) ? file : juce::File();
+    });
+    addAndMakeVisible (*midiDragHandle);
 
     transferButton.setClickingTogglesState (false);
     transferButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffb03030));
@@ -257,6 +338,9 @@ void CantorAudioProcessorEditor::resized()
     place (redoButton, 52, 14);
     place (mergeButton, 58);
     place (muteButton, 52, 14);
+    place (midiModeBox, 86);
+    place (exportMidiButton, 92);
+    place (*midiDragHandle, 76, 10);
     statusLabel.setBounds (bar);
 
     bar = toolbar.reduced (0, 2);

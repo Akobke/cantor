@@ -110,6 +110,13 @@ void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         {
             hostPlaying = pos->getIsPlaying();
             hostPosition = pos->getTimeInSamples().orFallback (0);
+            if (auto bpm = pos->getBpm(); bpm && *bpm > 1.0)
+                hostBpm.store (*bpm);
+            if (auto sig = pos->getTimeSignature(); sig && sig->numerator > 0 && sig->denominator > 0)
+            {
+                hostNumerator.store (sig->numerator);
+                hostDenominator.store (sig->denominator);
+            }
         }
     }
 
@@ -465,4 +472,19 @@ juce::AudioProcessorEditor* CantorAudioProcessor::createEditor()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new CantorAudioProcessor();
+}
+
+std::vector<uint8_t> CantorAudioProcessor::exportMidi (bool musical) const
+{
+    const auto* t = getTake();
+    if (t == nullptr)
+        return {};
+    cantor::MidiExportOptions o;
+    o.mode = musical ? cantor::MidiExportOptions::Mode::musical : cantor::MidiExportOptions::Mode::faithful;
+    o.bpm = hostBpm.load();
+    o.numerator = hostNumerator.load();
+    o.denominator = hostDenominator.load();
+    o.offsetSeconds = (double) t->timelineStart / t->sampleRate;
+    o.scale = getScale();
+    return cantor::writeMidiFile (cantor::notesToMidi (t->analysis.track, notes, (int64_t) t->audio.size(), o), o);
 }

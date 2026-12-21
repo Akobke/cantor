@@ -34,6 +34,11 @@ private:
     juce::TextButton transferButton { "Transfer" }, loadButton { "Load..." }, playButton { "Play" };
     juce::TextButton undoButton { "Undo" }, redoButton { "Redo" }, mergeButton { "Merge" }, muteButton { "Mute" };
     juce::TextButton correctButton { "Correct Pitch" };
+    /** Writes the take's MIDI to `file`; false (with a status message) when there is nothing to write. */
+    bool writeMidi (const juce::File& file);
+    juce::ComboBox midiModeBox;
+    juce::TextButton exportMidiButton { "Export MIDI..." };
+    std::unique_ptr<juce::Component> midiDragHandle;
     juce::ComboBox keyBox, scaleBox;
     juce::Slider correctStrength, driftSlider, modulationSlider;
     juce::Label keyLabel { {}, "Key" }, strengthLabel { {}, "Strength" }, driftLabel { {}, "Drift corr." }, modulationLabel { {}, "Modulation" }, statusLabel;
