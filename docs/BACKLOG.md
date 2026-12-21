@@ -197,7 +197,9 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-346 | Melody interpretation: onset/offset, legato/staccato, vibrato, bends, slides, confidence; reject or fix false notes | P1 | M | todo | 344 |
 | BL-347 | Edit MIDI before export (reuses note editor), tempo/time-signature preserved | P2 | M | todo | 340 |
 | BL-348 | Hum-to-Bass preset (octave mapping into E1-G3, no bends, blips dropped, legato) | P2 | S | done (Sprint 6) | 346 |
-| BL-358 | Whistle-to-MIDI: "Voice / Whistle" source (350-4200 Hz for whistles), take analysed again on change, live view too, saved with project | P2 | S | in QA (Sprint 6) | 348 |
+| BL-358 | Whistle-to-MIDI: "Voice / Whistle" source (350-4200 Hz for whistles), take analysed again on change, live view too, saved with project | P2 | S | done (Sprint 6) | 348 |
+| BL-360 | Whistle resynthesis: shifts of -7 st or more sound at the old pitch/octave (TD-PSOLA grains stop overlapping on a near-sine; envelope = the tone); 3-7 st add buzz. Resample without formant preservation or longer grains for whistles (qa_whistle_defects) | P2 | M | todo | 358 |
+| BL-361 | Whistle voicing: breath within ~7 dB of the tone drops whole notes (confidence ~0.85 but marked unvoiced); tune the whistle voicing thresholds | P3 | S | todo | 358 |
 | BL-359 | Whistle: optional octave-down MIDI preset (whistles sound C6-C7; many leads want C4-C5) | P3 | S | todo | 358 |
 | BL-349 | Rhythm-to-MIDI (beatbox/taps → drum notes) | P3 | M | todo | 264 |
 | BL-350 | Multi-take MIDI: compare takes, pick or merge best notes (with BL-445) | P2 | M | todo | 345 |

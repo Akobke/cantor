@@ -370,7 +370,9 @@ void TakeEngine::run()
 
         if (job.conform && ! job.loadFile && ! job.finishCaptureAt)
             conformToRate();
-        if (job.reanalyse && ! job.loadFile && ! job.finishCaptureAt)
+        // After any load or recording too: a take that is not analysed with the current source (a load that failed,
+        // a switch in the same tick as a load) is analysed again. reanalyse() does nothing when it already matches.
+        if (job.reanalyse)
             reanalyse();
 
         if (job.render && take != nullptr && job.renderTake == take)
@@ -403,9 +405,13 @@ void TakeEngine::conformToRate()
 
     const double ratio = rate / take->sampleRate;
     sourceGeneration = take->generation;
+    // Converted with the current source: if that changed since the take was analysed, its notes are detected afresh.
+    const bool newSource = take->source != getSoundSource();
+    reanalysing = newSource;
     setSource (std::move (audio), rate,
                (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
-               scaleNotes (lastNotes, ratio), false, take->id);
+               newSource ? std::nullopt : std::optional<cantor::NoteList> (scaleNotes (lastNotes, ratio)), false, take->id);
+    reanalysing = false;
 }
 
 void TakeEngine::setSoundSource (cantor::SoundSource source)
@@ -414,12 +420,13 @@ void TakeEngine::setSoundSource (cantor::SoundSource source)
         return;
     std::lock_guard<std::mutex> l (jobLock);
     pending.reanalyse = true;
+    pending.loadNotes.reset(); // notes saved for the old source belong to its pitch track: detect afresh
     notify();
 }
 
 void TakeEngine::reanalyse()
 {
-    if (take == nullptr)
+    if (take == nullptr || take->source == getSoundSource()) // switched back before it ran: keep the notes
         return;
     auto audio = take->audio;
     sourceGeneration = take->generation;
@@ -517,7 +524,8 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
     if (convertedFrom)
         data->id = *convertedFrom;
     data->generation = sourceGeneration;
-    data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate, getSoundSource());
+    data->source = getSoundSource();
+    data->analysis = cantor::analyse (audio.data(), (int64_t) audio.size(), rate, data->source);
     data->audio = std::move (audio);
 
     const auto finalNotes = notes ? *notes : data->analysis.notes;
@@ -533,7 +541,9 @@ void TakeEngine::setSource (std::vector<float> audio, double rate, int64_t timel
             else if (result->ownsFile)
                 result->take->file.deleteFile();
         }
-        result = Result { data, finalNotes, ownsFile, reanalysing };
+        // A conversion replacing an unread re-analysis of the same take is still a re-analysis: its notes are new.
+        const bool fresh = reanalysing || (result && result->take->id == data->id && result->reanalysed);
+        result = Result { data, finalNotes, ownsFile, fresh };
     }
 
     renderNow (finalNotes);

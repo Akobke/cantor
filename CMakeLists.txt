@@ -216,3 +216,17 @@ add_test(NAME qa_bass COMMAND qa_bass)
 set_tests_properties(qa_bass PROPERTIES TIMEOUT 300)
 add_test(NAME qa_bass_defects COMMAND qa_bass defect)
 set_tests_properties(qa_bass_defects PROPERTIES TIMEOUT 300)
+
+# QA, Whistle-to-MIDI (BL-358, D-014): detection on synthetic whistles (F5-C8, vibrato, slides, breath,
+# onsets, 44.1/48/96 kHz, quiet takes), cross-source takes, source-switch re-analysis and its races
+# (renders, Transfer, restores, loads, rate changes), live view, project state and the editor's box,
+# MIDI export/Hum-to-Bass/Hear MIDI and resynthesis of whistled notes.
+# qa_whistle_defects: reproductions of open defects, fail until fixed: disabled.
+add_executable(qa_whistle
+    tests/qa_whistle.cpp)
+target_include_directories(qa_whistle PRIVATE tests)
+target_link_libraries(qa_whistle PRIVATE cantor_plugin_testable)
+add_test(NAME qa_whistle COMMAND qa_whistle)
+set_tests_properties(qa_whistle PROPERTIES TIMEOUT 600 PROCESSORS 2)
+add_test(NAME qa_whistle_defects COMMAND qa_whistle defect)
+set_tests_properties(qa_whistle_defects PROPERTIES DISABLED TRUE TIMEOUT 600)

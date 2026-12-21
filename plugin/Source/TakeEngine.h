@@ -18,6 +18,7 @@ struct TakeData
     int64_t timelineStart = 0;    // host timeline sample where the take starts
     juce::File file;              // persisted copy of `audio`
     juce::Uuid id;                // kept when the take is converted to another sample rate
+    cantor::SoundSource source = cantor::SoundSource::voice; // the range it was analysed with
     uint64_t generation = 0;      // request that produced it (kept on conversion)
     cantor::Analysis analysis;
 };

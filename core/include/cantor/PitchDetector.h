@@ -9,7 +9,7 @@ namespace cantor
 enum class SoundSource
 {
     voice,  // 60-1100 Hz: singing, humming
-    whistle // 350-4200 Hz: whistling (F4-C8)
+    whistle // 350-4200 Hz (F4 to C8): whistling, usually F5-C8
 };
 
 /** Monophonic f0 estimation (YIN, de Cheveigné & Kawahara 2002) with an FFT-based

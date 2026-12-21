@@ -247,3 +247,12 @@ Goal: the MIDI export can play a bass part from a hummed line; CI costs a fracti
 - BL-358 Whistle-to-MIDI: "Voice / Whistle" toolbar menu (saved with the project). Whistle analyses 350-4200 Hz
   (voice: 60-1100 Hz), for the take and the live view. Changing it analyses the shown take again in place (same
   take id and file) and detects its notes afresh; undo history is cleared (old notes belong to the old pitch track).
+- QA S6 (BL-358, accept; 1 P2 + P3s): 90-run detection matrix (F5-C8, 6 styles, 3 rates) all right, 0 octave errors.
+  Fixed: a switch in the same tick as a restore/load/failed load or before a rate conversion is applied
+  (each take records the source it was analysed with; reanalyse runs after any load/recording and only on a mismatch;
+  a pending load's saved notes are dropped on a switch; a conversion replacing an unread re-analysis stays one);
+  a quick switch back no longer loses edits. Open: BL-360 (whistle pitch-shift resynthesis, P2), BL-361 (breathy
+  whistles, P3). QA's qa_whistle (28 tests) in CTest; qa_whistle_defects (2 open) disabled.
+- Toolbar: Voice/Whistle on row 1 beside Load; both rows fit at 900 px.
+- CI: repo made public by the user; Actions runs again: macOS + Windows green on 977efc5, full tests on every push.
+- BL-358 accepted (PM).
