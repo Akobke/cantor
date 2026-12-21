@@ -60,7 +60,9 @@ Wav readWav (const juce::File& f)
 {
     Wav w;
     juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (f.createInputStream().release(), true));
+    auto in = f.createInputStream();
+    if (in == nullptr) return w; // missing file: JUCE's reader would dereference a null stream
+    std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (in.release(), true));
     if (r == nullptr) return w;
     w.ok = true;
     w.bits = (int) r->bitsPerSample;
@@ -234,7 +236,8 @@ constexpr double lsb24 = 1.0 / 8388608.0;
 bool exportEqualsPlayback (CantorAudioProcessor& p, Head& head, const char* what, double* worstOut = nullptr)
 {
     if (! settle (p)) { CHECK_MSG (false, "%s: no take", what); return false; }
-    const auto f = scratch().getChildFile (juce::String ("match ") + what + ".wav");
+    // Legal on every system: labels like "rate change -> 96k" contain '>', which Windows file names cannot.
+    const auto f = scratch().getChildFile (juce::File::createLegalFileName (juce::String ("match ") + what + ".wav"));
     const auto error = exportNow (p, f);
     CHECK_MSG (error.isEmpty(), "%s: export error '%s'", what, error.toRawUTF8());
     const auto w = readWav (f);
@@ -688,6 +691,9 @@ TEST ("dest: non-.wav names - the processor writes WAV data under any name; the 
 TEST ("fixed (QA S7 P3): a long but valid file name (230 bytes) cannot be exported: the hidden temp name (+39 bytes) exceeds NAME_MAX")
 {
     Head head;
+#if defined (_WIN32)
+    return; // Windows limits the whole path to 260 characters, so a 230-byte name in the temp folder is not valid there
+#endif
     auto p = loaded (head, 44100.0, wavOf (melody (44100.0, 2.0), 44100.0, "d2.wav"));
     const auto f = scratch().getChildFile (juce::String::repeatedString ("v", 226) + ".wav");
     CHECK (f.replaceWithText ("probe")); // the name itself is valid

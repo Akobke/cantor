@@ -2097,7 +2097,9 @@ TEST ("integration: Export Audio writes the edited take exactly as playback rend
     {
         std::vector<float> x;
         juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (f.createInputStream().release(), true));
+        auto in = f.createInputStream();
+        if (in == nullptr) return x; // missing file (a failed export): JUCE's reader would dereference a null stream
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (in.release(), true));
         if (r == nullptr) return x;
         bits = (int) r->bitsPerSample;
         rate = r->sampleRate;
