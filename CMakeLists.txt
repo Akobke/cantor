@@ -208,6 +208,6 @@ target_link_libraries(qa_midi PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 add_test(NAME qa_midi COMMAND qa_midi)
-set_tests_properties(qa_midi PROPERTIES TIMEOUT 600)
+set_tests_properties(qa_midi PROPERTIES TIMEOUT 600 PROCESSORS 2)  # its stress tests run an audio thread + renders; counted as 2 CPUs so ctest -j does not starve timing-sensitive tests
 add_test(NAME qa_midi_defects COMMAND qa_midi defect)
 set_tests_properties(qa_midi_defects PROPERTIES TIMEOUT 600)

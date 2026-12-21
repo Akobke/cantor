@@ -1479,15 +1479,16 @@ TEST ("qa5: a load or restore right after a recording ends does not merge it int
             for (int i = 0; i < 20; ++i) { pump (20); sawRecording = sawRecording || (p.getTake() != nullptr && p.getTake()->audio.size() == x.size()); }
             recordingLost += ! sawRecording && p.getTake() != nullptr && p.getTake()->audio.size() != x.size() && action == 0 && d < 60;
             record (p, head, y, 500000);
-            for (int i = 0; i < 300 && (p.getTake() == nullptr || p.getTake()->timelineStart != 500000); ++i) pump (20);
+            int waitedMs = 0; // generous: a loaded CI runner can take seconds to analyse
+            for (; waitedMs < 20000 && (p.getTake() == nullptr || p.getTake()->timelineStart != 500000); waitedMs += 20) pump (20);
             rememberTake (p);
             const auto* t = p.getTake();
             const bool ok = t != nullptr && t->timelineStart == 500000 && t->audio.size() == y.size() && maxDiff (t->audio, y) < 1e-6f;
             if (! ok)
             {
                 ++merged;
-                std::printf ("    %s after %d ms: next take %zu samples (want %zu) at %lld\n", action == 0 ? "load" : "restore", d, t != nullptr ? t->audio.size() : 0,
-                             y.size(), t != nullptr ? (long long) t->timelineStart : -1LL);
+                std::printf ("    %s after %d ms: next take %zu samples (want %zu) at %lld after waiting %d ms; status \"%s\"\n", action == 0 ? "load" : "restore", d,
+                             t != nullptr ? t->audio.size() : 0, y.size(), t != nullptr ? (long long) t->timelineStart : -1LL, waitedMs, p.getStatus().toRawUTF8());
             }
         }
     std::printf ("    %d runs; loads that made the just-finished recording vanish: %d\n", runs, recordingLost);
