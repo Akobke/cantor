@@ -285,7 +285,8 @@ TEST ("speed and state: 10 min stream, realtime factor, bounded working state")
     const double took = ms (t0);
     std::printf ("    10 min in %.0f ms: %.0fx realtime; %zu final frames, %zu provisional, %zu notes\n", took, 600000.0 / took, t.finalFrames().size(),
                  t.provisionalFrames().size(), t.notes().size());
-    CHECK_MSG (600000.0 / took > 50.0 && t.provisionalFrames().size() < 50, "%.0fx realtime, %zu provisional", 600000.0 / took, t.provisionalFrames().size());
+    // Live use needs > 1x; 10x leaves room for a loaded CI runner (CI measured 50x, a desktop 110-190x).
+    CHECK_MSG (600000.0 / took > 10.0 && t.provisionalFrames().size() < 50, "%.0fx realtime, %zu provisional", 600000.0 / took, t.provisionalFrames().size());
 }
 
 // =========================================================================================

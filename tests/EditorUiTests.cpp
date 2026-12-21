@@ -479,7 +479,9 @@ TEST ("ui: live pitch while Transfer records, then the analysed take (BL-344)")
     }
     CHECK_MSG (shownWhileAnalysing, "the old take came back while the recording was analysed");
     CHECK (r.p.getTake() != old && r.p.getTake()->audio.size() >= x.size() - 1024);
-    pumpMs (100);
+    // The editor switches at its next timer tick; a loaded CI runner can be slow to deliver it.
+    for (int waited = 0; waited < 3000 && r.roll->isShowingLive(); waited += 20)
+        pumpMs (20);
     r.snapshot ("live-3-analysed");
     CHECK (! r.roll->isShowingLive());
     CHECK_MSG (r.p.getNotes().size() == 2, "analysed take has %zu notes", r.p.getNotes().size());

@@ -227,23 +227,28 @@ void NoteEditor::paintLive (juce::Graphics& g)
     for (const auto& n : live.notes)
     {
         const float x0 = timeToX ((double) n.startFrame * hopSeconds), x1 = timeToX ((double) n.endFrame * hopSeconds);
+        if (x1 < keyboardWidth || x0 > (float) getWidth())
+            continue;
         const juce::Rectangle<float> r (x0, midiToY (n.midi + 0.5), std::max (2.0f, x1 - x0), (float) pxPerSemitone);
         g.setColour (Palette::note.withAlpha (n.open ? 1.0f : 0.8f));
         g.drawRoundedRectangle (r, 3.0f, n.open ? 2.0f : 1.2f);
     }
 
     // Pitch: final frames solid, the provisional tail lighter (it may still change).
-    const size_t total = live.finalFrames.size() + live.provisionalFrames.size();
-    const auto first = (size_t) std::max (0.0, xToTime (keyboardWidth) / hopSeconds - 1.0);
+    // Only the visible frames are touched, so painting does not slow down as the recording grows.
+    const size_t total = std::min (live.finalFrames.size() + live.provisionalFrames.size(),
+                                   (size_t) std::max (0.0, xToTime ((float) getWidth()) / hopSeconds + 2.0));
+    const auto first = std::min (total, (size_t) std::max (0.0, xToTime (keyboardWidth) / hopSeconds - 1.0));
     // Final pitch outside every live note is faint: the analysis drops unclear sounds (breath, noisy
     // speech), so only the pitch inside notes is what the take will have. The open note and anything
     // after the last note are still being decided and drawn as provisional.
-    std::vector<uint8_t> inNote (live.finalFrames.size(), 0);
+    const size_t base = first > 0 ? first - 1 : 0; // inNote[k] is frame base + k
+    std::vector<uint8_t> inNote (std::min (live.finalFrames.size(), total) - std::min (base, std::min (live.finalFrames.size(), total)), 0);
     int64_t decidedUntil = 0;
     for (const auto& n : live.notes)
     {
-        for (auto f = std::max<int64_t> (0, n.startFrame); f < n.endFrame && f < (int64_t) inNote.size(); ++f)
-            inNote[(size_t) f] = 1;
+        for (auto f = std::max<int64_t> ((int64_t) base, n.startFrame); f < n.endFrame && f < (int64_t) (base + inNote.size()); ++f)
+            inNote[(size_t) f - base] = 1;
         if (! n.open)
             decidedUntil = std::max (decidedUntil, n.endFrame);
     }
@@ -251,9 +256,10 @@ void NoteEditor::paintLive (juce::Graphics& g)
     auto midiAt = [&] (size_t i) { return i < live.finalFrames.size() ? live.finalFrames[i] : live.provisionalFrames[i - live.finalFrames.size()]; };
     auto styleOf = [&] (size_t i)
     {
-        if (i >= live.finalFrames.size() || (! inNote[i] && (int64_t) i >= decidedUntil))
+        const bool in = i >= base && i - base < inNote.size() && inNote[i - base];
+        if (i >= live.finalFrames.size() || (! in && (int64_t) i >= decidedUntil))
             return provisional;
-        return inNote[i] ? clear : unclear;
+        return in ? clear : unclear;
     };
     for (const Style style : { unclear, clear, provisional })
     {
