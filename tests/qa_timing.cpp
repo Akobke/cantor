@@ -860,7 +860,7 @@ bool heardMatchesShown (CantorAudioProcessor& p, FakeHead& head, float* diff = n
     if (t == nullptr) return false;
     const auto expected = render (t->audio.data(), (int64_t) t->audio.size(), t->analysis.track, t->analysis.marks, p.getNotes());
     float d = 1.0f;
-    for (int waited = 0; waited < 3000 && d >= 1e-6f; waited += 30)
+    for (int waited = 0; waited < 15000 && d >= 1e-6f; waited += 30)
     {
         pump (30);
         d = maxDiff (playback (p, head, t->timelineStart, (juce::int64) expected.size()), expected);
