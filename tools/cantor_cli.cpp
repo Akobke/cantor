@@ -4,7 +4,7 @@
 //   cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]
 //                     [--move note seconds] [--stretch note factor]   (repeatable)
 //   cantor_cli bench <file-or-dir>...
-//   cantor_cli midi <in> <out.mid> [--bpm N] [--musical root 0-11 major|minor] [--grid beats] [--strength 0..1]
+//   cantor_cli midi <in> <out.mid> [--bass] [--bpm N] [--musical root 0-11 major|minor] [--grid beats] [--strength 0..1]
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -299,7 +299,8 @@ namespace
         cantor::MidiExportOptions o;
         for (int i = 3; i < args.size(); ++i)
         {
-            if (args[i] == "--bpm" && i + 1 < args.size()) o.bpm = args[++i].getDoubleValue();
+            if (args[i] == "--bass") cantor::applyInstrument (o, cantor::MidiInstrument::bass);
+            else if (args[i] == "--bpm" && i + 1 < args.size()) o.bpm = args[++i].getDoubleValue();
             else if (args[i] == "--grid" && i + 1 < args.size()) o.gridBeats = args[++i].getDoubleValue();
             else if (args[i] == "--strength" && i + 1 < args.size()) o.quantiseStrength = args[++i].getDoubleValue();
             else if (args[i] == "--musical" && i + 2 < args.size())
@@ -366,6 +367,6 @@ int main (int argc, char** argv)
         return benchCommand (args);
     }
 
-    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n                 [--move note seconds] [--stretch note factor]\n  cantor_cli bench <file-or-dir>...\n  cantor_cli midi <in> <out.mid> [--bpm N] [--musical root major|minor] [--grid beats] [--strength 0..1]\n");
+    std::fprintf (stderr, "usage:\n  cantor_cli analyse <in>\n  cantor_cli render <in> <out.wav> [--shift st] [--correct 0..1] [--drift 0..1] [--mod 0..2]\n                 [--move note seconds] [--stretch note factor]\n  cantor_cli bench <file-or-dir>...\n  cantor_cli midi <in> <out.mid> [--bass] [--bpm N] [--musical root major|minor] [--grid beats] [--strength 0..1]\n");
     return 2;
 }

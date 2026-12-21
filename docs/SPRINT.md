@@ -223,3 +223,17 @@ set-aside recording to disk (as an orphan), then takes its own. QA's busy-worker
 re-arms at 0 ms, 150 ms, restore after) all pass with 0 lost; `qa_live_defects` enabled. ctest 26/26.
 QA on c8edbbb: accept, BL-354 closed (busy-worker guards fail on a1aa3b3, pass now). qa_live sharded
 (qa_live_0/1, ~55 s each instead of ~235 s for live + defects). New P3 → BL-357.
+
+
+## Sprint 6 (2026-12-21) — Hum-to-Bass (BL-348), cheaper CI
+
+Goal: the MIDI export can play a bass part from a hummed line; CI costs a fraction of what it did.
+
+- CI cost (done): the four plug-in QA apps link one shared JUCE + plug-in library (`cantor_plugin_testable`)
+  instead of compiling JUCE four times; ccache/sccache; Ninja on Windows; macOS runs only the plug-in build on push
+  (full macOS suite runs locally before every push via `tools/test_local.sh`, and weekly/on demand in CI);
+  docs-only pushes skip CI. GitHub Actions is currently refusing jobs for billing (spending limit / payment).
+- BL-348 Hum-to-Bass: "As sung / Hum-to-Bass" toolbar menu (saved with the project) used by Export, Drag and Hear MIDI;
+  `cantor_cli midi --bass`. Moves the whole line by octaves so the median key is nearest E2, folds any outlier
+  into E1-G3, drops notes under 60 ms, closes gaps under 80 ms, sends no pitch bend (the Bend menu greys out).
+  Whistle-to-MIDI split out as BL-358 (needs a higher analysis range).

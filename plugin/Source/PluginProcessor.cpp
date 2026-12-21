@@ -448,6 +448,7 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("scaleRoot", scale.root, nullptr);
     state.setProperty ("scaleCustom", (int) scale.customMask, nullptr);
     state.setProperty ("midiBendRange", midiBendRange.load(), nullptr);
+    state.setProperty ("midiInstrument", getMidiInstrument() == cantor::MidiInstrument::bass ? "bass" : "asSung", nullptr);
     const juce::ScopedLock l (stateLock);
     if (restored.isValid())
     {
@@ -480,6 +481,7 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     setScale ({ (cantor::Scale::Type) juce::jlimit (0, 3, (int) state["scaleType"]), (int) state["scaleRoot"],
                 (uint16_t) (int) state.getProperty ("scaleCustom", 0xfff) });
     setMidiBendRange ((int) state.getProperty ("midiBendRange", 2));
+    setMidiInstrument (state.getProperty ("midiInstrument", "asSung").toString() == "bass" ? cantor::MidiInstrument::bass : cantor::MidiInstrument::asSung);
 
     // The restored state replaces whatever was shown or loading, also when it has no take.
     const auto path = state["takeFile"].toString();
@@ -528,6 +530,7 @@ std::vector<uint8_t> CantorAudioProcessor::exportMidi (bool musical) const
     o.offsetSeconds = (double) t->timelineStart / t->sampleRate;
     o.scale = getScale();
     o.bendRangeSemitones = midiBendRange.load();
+    cantor::applyInstrument (o, getMidiInstrument());
     return cantor::writeMidiFile (cantor::notesToMidi (t->analysis.track, notes, (int64_t) t->audio.size(), o), o);
 }
 
@@ -608,7 +611,7 @@ void CantorAudioProcessor::setMidiPreview (bool on, bool musical)
 
 void CantorAudioProcessor::updateMidiPreview()
 {
-    MidiPreviewKey key { take, takeSerial.load(), notes, midiPreviewMusical, hostBpm.load(), packedScale.load(), midiBendRange.load() };
+    MidiPreviewKey key { take, takeSerial.load(), notes, midiPreviewMusical, hostBpm.load(), packedScale.load(), midiBendRange.load(), midiInstrument.load() };
     if (key == midiPreviewKey)
         return;
     midiPreviewKey = key;
@@ -619,6 +622,7 @@ void CantorAudioProcessor::updateMidiPreview()
     r.options.bpm = hostBpm.load();
     r.options.scale = getScale();
     r.options.bendRangeSemitones = key.bendRange;
+    cantor::applyInstrument (r.options, (cantor::MidiInstrument) key.instrument);
     if (take != nullptr)
         r.options.offsetSeconds = (double) take->timelineStart / take->sampleRate;
     midiPreviewThread->request (std::move (r));

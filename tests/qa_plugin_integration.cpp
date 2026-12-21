@@ -1935,3 +1935,60 @@ TEST ("integration: MIDI bend range 2 / 12 / 24 st in the file and the project")
     rememberTake (p);
     file.deleteFile();
 }
+
+TEST ("integration: Hum-to-Bass export is octaves lower, has no bends, and is saved with the project (BL-348)")
+{
+    const auto file = melodyFile (3.0, 0.0);
+    const auto state = projectWith (file, 1.0);
+    FakeHead head;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    restore (p, state);
+    settle (p, 44100.0);
+    if (p.getTake() == nullptr) { CHECK (false); return; }
+
+    auto notesOf = [] (const std::vector<uint8_t>& bytes, int& bends)
+    {
+        std::vector<int> keys;
+        bends = 0;
+        juce::MemoryInputStream in (bytes.data(), bytes.size(), false);
+        juce::MidiFile mf;
+        if (! mf.readFrom (in)) return keys;
+        for (const auto* e : *mf.getTrack (0))
+        {
+            if (e->message.isNoteOn()) keys.push_back (e->message.getNoteNumber());
+            if (e->message.isPitchWheel()) ++bends;
+        }
+        return keys;
+    };
+
+    CHECK (p.getMidiInstrument() == cantor::MidiInstrument::asSung);
+    int sungBends = 0, bassBends = 0;
+    const auto sung = notesOf (p.exportMidi (false), sungBends);
+    p.setMidiInstrument (cantor::MidiInstrument::bass);
+    const auto bass = notesOf (p.exportMidi (false), bassBends);
+    CHECK_MSG (! sung.empty() && bass.size() <= sung.size() && ! bass.empty(), "%zu sung, %zu bass notes", sung.size(), bass.size());
+    CHECK_MSG (sungBends > 0 && bassBends == 0, "bends: %d sung, %d bass", sungBends, bassBends);
+    for (int k : bass)
+        CHECK_MSG (k >= 28 && k <= 55, "bass key %d outside E1-G3", k);
+    if (bass.size() == sung.size())
+        for (size_t i = 0; i < bass.size(); ++i)
+            CHECK_MSG ((sung[i] - bass[i]) % 12 == 0 && sung[i] > bass[i], "note %zu: %d -> %d is not octaves down", i, sung[i], bass[i]);
+    std::printf ("    sung keys %d..%d, bass keys %d..%d\n", sung.empty() ? 0 : *std::min_element (sung.begin(), sung.end()),
+                 sung.empty() ? 0 : *std::max_element (sung.begin(), sung.end()), bass.empty() ? 0 : *std::min_element (bass.begin(), bass.end()),
+                 bass.empty() ? 0 : *std::max_element (bass.begin(), bass.end()));
+
+    // Saved and restored; older projects read as "as sung".
+    const auto saved = save (p);
+    Proc q;
+    FakeHead qhead;
+    setup (q, qhead, 44100.0, 1, 512);
+    restore (q, saved);
+    settle (q, 44100.0);
+    CHECK (q.getMidiInstrument() == cantor::MidiInstrument::bass);
+    restore (q, state);
+    CHECK (q.getMidiInstrument() == cantor::MidiInstrument::asSung);
+    p.setMidiInstrument (cantor::MidiInstrument::asSung);
+    rememberTake (p);
+    file.deleteFile();
+}

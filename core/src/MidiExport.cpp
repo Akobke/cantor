@@ -72,6 +72,42 @@ namespace
     }
 }
 
+/** Instrument shaping (BL-348): blips, octave placement, range, legato. Notes are sorted by start. */
+static void shape (std::vector<MidiNote>& out, const MidiExportOptions& o)
+{
+    if (o.minNoteSeconds > 0.0)
+        out.erase (std::remove_if (out.begin(), out.end(), [&] (const MidiNote& m) { return m.end - m.start < o.minNoteSeconds; }), out.end());
+    if (out.empty())
+        return;
+
+    int shift = o.transposeSemitones;
+    if (o.autoOctave)
+    {
+        std::vector<int> keys;
+        for (const auto& m : out)
+            keys.push_back (m.key);
+        std::nth_element (keys.begin(), keys.begin() + (ptrdiff_t) (keys.size() / 2), keys.end());
+        const int median = keys[keys.size() / 2] + shift;
+        shift += 12 * (int) std::lround ((o.targetCentreKey - median) / 12.0);
+    }
+    const bool fold = o.highestKey - o.lowestKey >= 11;
+    for (auto& m : out)
+    {
+        int key = m.key + shift;
+        while (fold && key < o.lowestKey) key += 12;
+        while (fold && key > o.highestKey) key -= 12;
+        m.key = std::clamp (key, 0, 127);
+    }
+
+    if (o.legatoGapSeconds > 0.0)
+        for (size_t i = 0; i + 1 < out.size(); ++i)
+        {
+            const double gap = out[i + 1].start - out[i].end;
+            if (gap > 0.0 && gap < o.legatoGapSeconds)
+                out[i].end = out[i + 1].start;
+        }
+}
+
 std::vector<MidiNote> notesToMidi (const PitchTrack& track, const NoteList& notes, int64_t numSamples, const MidiExportOptions& o)
 {
     std::vector<MidiNote> out;
@@ -130,7 +166,31 @@ std::vector<MidiNote> notesToMidi (const PitchTrack& track, const NoteList& note
     std::sort (out.begin(), out.end(), [] (const MidiNote& l, const MidiNote& r) { return l.start < r.start; });
     if (musical)
         quantise (out, o);
+    shape (out, o);
     return out;
+}
+
+void applyInstrument (MidiExportOptions& o, MidiInstrument instrument)
+{
+    const MidiExportOptions defaults;
+    o.transposeSemitones = defaults.transposeSemitones;
+    o.autoOctave = defaults.autoOctave;
+    o.targetCentreKey = defaults.targetCentreKey;
+    o.lowestKey = defaults.lowestKey;
+    o.highestKey = defaults.highestKey;
+    o.minNoteSeconds = defaults.minNoteSeconds;
+    o.legatoGapSeconds = defaults.legatoGapSeconds;
+    o.pitchBend = defaults.pitchBend;
+    if (instrument == MidiInstrument::bass)
+    {
+        o.autoOctave = true;
+        o.targetCentreKey = 40;  // E2
+        o.lowestKey = 28;        // E1, a 4-string bass
+        o.highestKey = 55;       // G3
+        o.pitchBend = false;     // bass parts play notes; hummed slides would smear them
+        o.minNoteSeconds = 0.06;
+        o.legatoGapSeconds = 0.08;
+    }
 }
 
 std::vector<uint8_t> writeMidiFile (const std::vector<MidiNote>& notes, const MidiExportOptions& o)

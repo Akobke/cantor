@@ -36,7 +36,7 @@ private:
     juce::TextButton correctButton { "Correct Pitch" };
     /** Writes the take's MIDI to `file`; false (with a status message) when there is nothing to write. */
     bool writeMidi (const juce::File& file);
-    juce::ComboBox midiModeBox, bendRangeBox;
+    juce::ComboBox midiModeBox, bendRangeBox, instrumentBox;
     juce::TextButton exportMidiButton { "Export MIDI..." }, hearMidiButton { "Hear MIDI" };
     std::unique_ptr<juce::Component> midiDragHandle;
     juce::ComboBox keyBox, scaleBox;

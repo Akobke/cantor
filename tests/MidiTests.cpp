@@ -259,3 +259,58 @@ TEST ("midi preview: the synth plays keys, bends and levels, silent between note
     CHECK_MSG (signals::maxStep (x, 0, x.size()) < 0.05f && peak < 0.5f, "step %.3f, peak %.2f", signals::maxStep (x, 0, x.size()), peak);
     CHECK (renderMidiPreview ({}, sr, 0.0, 100).size() == 100 && renderMidiPreview ({ a }, sr, 0.0, 0).empty());
 }
+
+// Hum-to-Bass (BL-348): octave placement, range folding, no bends, legato, blips dropped.
+TEST ("midi: Hum-to-Bass moves the melody down by octaves into the bass range")
+{
+    const double sr = 44100.0;
+    auto hz = [] (double m) { return 440.0 * std::pow (2.0, (m - 69.0) / 12.0); };
+    // 57 (0.2-0.7 s), 60 (0.75-1.2 s, 50 ms gap), 76 (1.3-1.8 s, far above the rest)
+    const auto x = signals::voice (sr, 2.2, [&] (double t) {
+        const double vib = 0.2 * std::sin (2.0 * M_PI * 5.5 * t);
+        if (t >= 0.2 && t < 0.7) return hz (57.0 + vib);
+        if (t >= 0.75 && t < 1.2) return hz (60.0 + vib);
+        if (t >= 1.3 && t < 1.8) return hz (76.0 + vib);
+        return 0.0;
+    });
+    const auto a = analyse (x.data(), (int64_t) x.size(), sr);
+    if (a.notes.size() != 3) { CHECK_MSG (false, "%zu notes analysed", a.notes.size()); return; }
+
+    MidiExportOptions sung;
+    const auto lead = notesToMidi (a.track, a.notes, (int64_t) x.size(), sung);
+    MidiExportOptions o;
+    applyInstrument (o, MidiInstrument::bass);
+    const auto bass = notesToMidi (a.track, a.notes, (int64_t) x.size(), o);
+    CHECK (lead.size() == 3 && bass.size() == 3);
+    if (bass.size() != 3 || lead.size() != 3) return;
+
+    // Median 60 -> 36 (two octaves down, nearest E2 = 40); 57 -> 33; 76 -> 52 is in range (E1-G3).
+    CHECK_MSG (bass[0].key == 33 && bass[1].key == 36 && bass[2].key == 52, "keys %d %d %d", bass[0].key, bass[1].key, bass[2].key);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK ((lead[i].key - bass[i].key) % 12 == 0);
+        CHECK (bass[i].bends.empty());
+        CHECK (bass[i].velocity == lead[i].velocity);
+    }
+    // The 50 ms gap is closed (legato); the 100 ms gap stays.
+    CHECK_MSG (std::abs (bass[0].end - bass[1].start) < 1e-9, "gap 0-1: %.3f s", bass[1].start - bass[0].end);
+    CHECK (bass[2].start - bass[1].end > 0.05);
+    // The file has no pitch bend at all.
+    const auto parsed = parse (writeMidiFile (bass, o));
+    CHECK (parsed.valid && parsed.notes.size() == 3 && parsed.bends.empty());
+
+    // A note outside the range folds in; short notes are dropped.
+    MidiExportOptions narrow = o;
+    narrow.autoOctave = false;
+    narrow.minNoteSeconds = 0.47;
+    const auto folded = notesToMidi (a.track, a.notes, (int64_t) x.size(), narrow);
+    CHECK_MSG (folded.size() == 2, "%zu notes after dropping the short one", folded.size());
+    for (const auto& m : folded)
+        CHECK_MSG (m.key >= 28 && m.key <= 55, "key %d outside E1-G3", m.key);
+
+    // As sung: the defaults change nothing.
+    MidiExportOptions reset = o;
+    applyInstrument (reset, MidiInstrument::asSung);
+    const auto again = notesToMidi (a.track, a.notes, (int64_t) x.size(), reset);
+    CHECK (again.size() == lead.size() && again[0].key == lead[0].key && again[0].bends.size() == lead[0].bends.size() && again[0].end == lead[0].end);
+}

@@ -87,7 +87,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &transferButton, &loadButton, &playButton, &undoButton, &redoButton,
                                                               &mergeButton, &muteButton, &correctButton, &correctStrength,
                                                               &keyLabel, &keyBox, &scaleBox, &strengthLabel, &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
-                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton, &bendRangeBox })
+                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton, &bendRangeBox, &instrumentBox })
         addAndMakeVisible (c);
 
     // ---- Hum-to-MIDI export ----------------------------------------------------------------
@@ -100,6 +100,15 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     hearMidiButton.onClick = midiModeBox.onChange = [this] { audioProcessor.setMidiPreview (hearMidiButton.getToggleState(), midiModeBox.getSelectedId() == 2); };
     hearMidiButton.setToggleState (audioProcessor.isMidiPreview(), juce::dontSendNotification);
     midiModeBox.setSelectedId (audioProcessor.isMidiPreviewMusical() ? 2 : 1, juce::dontSendNotification);
+    instrumentBox.addItemList ({ "As sung", "Hum-to-Bass" }, 1);
+    instrumentBox.setTooltip ("What the MIDI plays. As sung: the melody where you sang it, with pitch bend. "
+                              "Hum-to-Bass: moved down by octaves into the bass range (E1-G3, centred on E2), "
+                              "no pitch bend, short blips dropped, small gaps closed.");
+    instrumentBox.onChange = [this]
+    {
+        audioProcessor.setMidiInstrument (instrumentBox.getSelectedId() == 2 ? cantor::MidiInstrument::bass : cantor::MidiInstrument::asSung);
+        bendRangeBox.setEnabled (instrumentBox.getSelectedId() != 2); // no bends for bass
+    };
     bendRangeBox.addItemList ({ "Bend 2 st", "Bend 12 st", "Bend 24 st" }, 1);
     bendRangeBox.setSelectedId (audioProcessor.getMidiBendRange() == 24 ? 3 : audioProcessor.getMidiBendRange() == 12 ? 2 : 1, juce::dontSendNotification);
     bendRangeBox.setTooltip ("Pitch-bend range of the exported MIDI. Set your synth to the same range. 2 st suits most synths; "
@@ -265,6 +274,9 @@ void CantorAudioProcessorEditor::syncScaleBoxes()
     keyBox.setEnabled (scale.type == cantor::Scale::Type::major || scale.type == cantor::Scale::Type::minor);
     const int bend = audioProcessor.getMidiBendRange();
     bendRangeBox.setSelectedId (bend == 24 ? 3 : bend == 12 ? 2 : 1, juce::dontSendNotification);
+    const bool bass = audioProcessor.getMidiInstrument() == cantor::MidiInstrument::bass;
+    instrumentBox.setSelectedId (bass ? 2 : 1, juce::dontSendNotification);
+    bendRangeBox.setEnabled (! bass);
 }
 
 void CantorAudioProcessorEditor::describeSelection()
@@ -359,7 +371,7 @@ void CantorAudioProcessorEditor::resized()
     statusLabel.setBounds (bar);
 
     bar = toolbar.reduced (0, 2);
-    const int sliderWidth = juce::jlimit (90, 160, (bar.getWidth() - 590) / 3);
+    const int sliderWidth = juce::jlimit (80, 160, (bar.getWidth() - 700) / 3);
     place (keyLabel, 32, 0);
     place (keyBox, 58);
     place (scaleBox, 100, 8);
@@ -370,6 +382,7 @@ void CantorAudioProcessorEditor::resized()
     place (driftSlider, sliderWidth, 8);
     place (modulationLabel, 72, 0);
     place (modulationSlider, sliderWidth, 12);
+    place (instrumentBox, 106);
     place (bendRangeBox, 96, 0);
 
     noteEditor.setBounds (area);

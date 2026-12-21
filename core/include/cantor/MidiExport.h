@@ -33,7 +33,25 @@ struct MidiExportOptions
     double quantiseStrength = 1.0;   // 0 = keep timing, 1 = on the grid
 
     int channel = 0;                 // 0-15
+
+    // Instrument shaping (BL-348), applied after the mode. Defaults change nothing.
+    int transposeSemitones = 0;
+    bool autoOctave = false;         // move everything by whole octaves so the median key is nearest targetCentreKey
+    int targetCentreKey = 40;
+    int lowestKey = 0, highestKey = 127; // notes outside are moved by octaves into the range (if it spans an octave)
+    double minNoteSeconds = 0.0;     // shorter notes are dropped (blips, consonants)
+    double legatoGapSeconds = 0.0;   // a gap shorter than this is closed by extending the earlier note
 };
+
+/** What the exported MIDI is meant to play (BL-348). */
+enum class MidiInstrument
+{
+    asSung, // the melody where it was sung, with pitch bend
+    bass    // Hum-to-Bass: octave(s) down into E1-G3 (centre E2), no pitch bend, blips dropped, legato
+};
+
+/** Sets the instrument shaping fields of `options` for `instrument` (other fields unchanged). */
+void applyInstrument (MidiExportOptions& options, MidiInstrument instrument);
 
 struct MidiNote
 {
