@@ -143,11 +143,18 @@ const RenderedTake* TakeEngine::acquire() noexcept
 void TakeEngine::beginCapture()
 {
     {
-        std::lock_guard<std::mutex> l (jobLock);
-        pending.finishCaptureAt.reset();
-    }
-    {
         std::lock_guard<std::mutex> l (captureLock);
+        // The recording that ended (if the worker has not taken it yet) is set aside whole, so its
+        // finish job still finds it: re-arming at once never loses or merges it (BL-354).
+        drainLocked (false);
+        if (! captureBuffer.empty())
+        {
+            if (! endedAudio.empty()) // an even older one whose finish was replaced: saved, not shown
+                orphanedAudio.push_back (std::move (endedAudio));
+            endedAudio = std::move (captureBuffer);
+            endedEpoch = drainedEpoch;
+            captureBuffer.clear();
+        }
         captureFifo.reset();
         const auto epoch = ++captureEpoch; // the worker drops anything left of an earlier recording before draining this one
         // The live view starts empty now, not at the worker's next drain (it may be busy for a while).
@@ -176,6 +183,7 @@ void TakeEngine::finishCapture (int64_t timelineStart, uint64_t generation)
     std::lock_guard<std::mutex> l (jobLock);
     pending.finishCaptureAt = timelineStart;
     pending.captureGeneration = generation;
+    pending.captureEpoch = captureEpoch.load(); // the recording that just ended
     notify();
 }
 
@@ -198,6 +206,7 @@ void TakeEngine::clear (uint64_t generation)
     Job next; // a recording that has ended is still taken out of the capture buffer and saved
     next.finishCaptureAt = pending.finishCaptureAt;
     next.captureGeneration = pending.captureGeneration;
+    next.captureEpoch = pending.captureEpoch;
     pending = std::move (next);
     pending.clear = true;
     pending.clearGeneration = generation;
@@ -281,9 +290,26 @@ void TakeEngine::run()
         const auto finishCapture = [&]
         {
             sourceGeneration = job.captureGeneration;
-            drainCapture();
-            auto audio = std::move (captureBuffer);
-            captureBuffer.clear();
+            std::vector<float> audio;
+            std::vector<std::vector<float>> orphans;
+            {
+                std::lock_guard<std::mutex> l (captureLock);
+                if (! endedAudio.empty() && endedEpoch == job.captureEpoch)
+                {
+                    audio = std::move (endedAudio); // set aside when Transfer was armed again
+                    endedAudio.clear();
+                }
+                else if (job.captureEpoch == captureEpoch.load())
+                {
+                    drainLocked (true);
+                    audio = std::move (captureBuffer);
+                    captureBuffer.clear();
+                }
+                orphans = std::move (orphanedAudio);
+                orphanedAudio.clear();
+            }
+            for (const auto& o : orphans) // recordings whose finish was replaced by a later one: kept on disk
+                writeWav (takesFolder().getChildFile (juce::Uuid().toString() + ".wav"), o, sampleRate.load());
             if (! audio.empty() && job.captureGeneration < job.clearGeneration)
             {
                 // Ended before a restore replaced everything: kept on disk, never shown or played.
@@ -376,6 +402,11 @@ void TakeEngine::conformToRate()
 void TakeEngine::drainCapture()
 {
     std::lock_guard<std::mutex> l (captureLock);
+    drainLocked (true);
+}
+
+void TakeEngine::drainLocked (bool feed)
+{
     if (const auto epoch = captureEpoch.load(); epoch != drainedEpoch)
     {
         // A new recording: whatever is left belongs to one that was replaced before it was taken.
@@ -397,7 +428,8 @@ void TakeEngine::drainCapture()
     const auto before = captureBuffer.size();
     captureBuffer.insert (captureBuffer.end(), captureRing.data() + scope.startIndex1, captureRing.data() + scope.startIndex1 + scope.blockSize1);
     captureBuffer.insert (captureBuffer.end(), captureRing.data() + scope.startIndex2, captureRing.data() + scope.startIndex2 + scope.blockSize2);
-    feedLive (captureBuffer.data() + before, captureBuffer.size() - before);
+    if (feed)
+        feedLive (captureBuffer.data() + before, captureBuffer.size() - before);
 }
 
 void TakeEngine::feedLive (const float* samples, size_t count)

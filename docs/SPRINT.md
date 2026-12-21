@@ -210,3 +210,10 @@ was 79 % on speech, 99 % on a breath swell); disarming without playing restores 
 re-arming right after a stop no longer cuts the new recording short. Backlogged: BL-354, BL-355.
 QA re-verify of 51ed3e6: accept; all four fixes confirmed, ctest 25/25. **BL-344 and BL-353 done.**
 Cosmetic speech octave jumps → BL-356. User check in Live pending (live view, bend range).
+CI on 7210e0c/8406394 exposed that BL-354 is not only a sub-33 ms edge: on a loaded runner the worker
+had not taken a finished recording 150 ms later, and re-arming dropped it. Fixed: arming sets the
+ended recording aside (`endedAudio`, tagged with its recording epoch) instead of dropping the pending
+finish and resetting the FIFO over it; the finish job takes it by epoch; a recording whose finish was
+replaced by a later one is saved to disk (not shown). QA's repro now passes (A kept 4/4 at 0 ms) and
+`qa_live_defects` is enabled. Two qa_live checks corrected (readout after the input went silent;
+20x worker lag bound 1 s wall instead of 0.3 s). ctest 26/26.

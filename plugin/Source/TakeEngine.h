@@ -99,6 +99,7 @@ public:
 private:
     void run() override;
     void drainCapture();
+    void drainLocked (bool feedLiveView); // captureLock held
     void setSource (std::vector<float> audio, double sampleRate, int64_t timelineStart, juce::File file,
                     std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom = {}, bool recorded = false);
     void conformToRate();
@@ -115,10 +116,14 @@ private:
     std::mutex captureLock;
     juce::AbstractFifo captureFifo { 1 };
     std::vector<float> captureRing;
-    std::vector<float> captureBuffer; // worker only
+    std::vector<float> captureBuffer; // captureLock
     std::atomic<bool> capturing { false };
     std::atomic<uint64_t> captureEpoch { 0 };   // bumped by beginCapture: a new recording
-    uint64_t drainedEpoch = 0;                  // worker only: recording captureBuffer belongs to
+    uint64_t drainedEpoch = 0;                  // captureLock: recording captureBuffer belongs to
+    // A recording that ended but was not yet taken when Transfer was armed again (captureLock).
+    std::vector<float> endedAudio;
+    uint64_t endedEpoch = 0;
+    std::vector<std::vector<float>> orphanedAudio;
 
     // Live pitch of the recording (worker feeds it while draining).
     std::unique_ptr<cantor::LivePitchTracker> liveTracker; // worker only
@@ -135,6 +140,7 @@ private:
         uint64_t clearGeneration = 0;
         uint64_t captureGeneration = 0, loadGeneration = 0; // the newer of the two is shown
         std::optional<int64_t> finishCaptureAt;
+        uint64_t captureEpoch = 0; // the recording finishCaptureAt refers to
         std::optional<juce::File> loadFile;
         int64_t loadTimelineStart = 0;
         std::optional<cantor::NoteList> loadNotes;
