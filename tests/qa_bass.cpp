@@ -520,6 +520,70 @@ TEST ("legato: random takes - never overlaps, never closes a gap >= 80 ms, close
     std::printf ("    %d gaps closed, %d kept\n", closed, kept);
 }
 
+TEST ("musical: random takes (QA S6 re-check) - bass is the faithful bass quantised: no blips, legato kept, starts on snapped kept starts")
+{
+    std::mt19937 rng (3486);
+    std::uniform_real_distribution<double> gap (0.0, 0.2), dur (0.01, 0.6), pitch (40.0, 80.0);
+    int contiguous = 0;
+    for (int run = 0; run < 1200; ++run)
+    {
+        std::vector<N> ns;
+        double t = 0.1;
+        const int count = 1 + (int) (rng() % 25);
+        for (int k = 0; k < count; ++k)
+        {
+            const double d = dur (rng);
+            ns.push_back ({ t, d, pitch (rng) });
+            t += d + std::max (0.012, gap (rng));
+        }
+        const auto take = takeOf (ns);
+        MidiExportOptions m;
+        m.mode = MidiExportOptions::Mode::musical; // chromatic: musical keys are the faithful keys
+        m.bpm = 90.0 + (run % 5) * 20.0;
+        m.quantiseStrength = run % 3 == 0 ? 0.0 : run % 3 == 1 ? 0.5 : 1.0;
+        const double grid = m.gridBeats * 60.0 / m.bpm;
+        auto snap = [&] (double x) { return x + m.quantiseStrength * (std::round (x / grid) * grid - x); };
+        const auto sung = midiOf (take);
+        const auto fb = midiOf (take, bassOf());
+        const auto mb = midiOf (take, bassOf (m));
+        if (m.quantiseStrength == 0.0)
+        {
+            bool same = fb.size() == mb.size();
+            for (size_t i = 0; same && i < mb.size(); ++i) same = fb[i].start == mb[i].start && fb[i].end == mb[i].end && fb[i].key == mb[i].key;
+            CHECK_MSG (same, "run %d: strength 0 musical bass differs from faithful bass", run);
+            continue;
+        }
+        CHECK_MSG (mb.size() <= fb.size(), "run %d: %zu musical bass notes > %zu faithful", run, mb.size(), fb.size());
+        for (size_t i = 0; i < mb.size(); ++i)
+        {
+            const MidiNote* src = nullptr; // the faithful bass note it came from
+            for (auto& f : fb) if (std::abs (snap (f.start) - mb[i].start) < 1e-9) src = &f; // the last one: quantise drops the earlier of two on one grid point
+            CHECK_MSG (src != nullptr, "run %d note %zu: start %.4f is not a snapped kept start", run, i, mb[i].start);
+            CHECK (mb[i].key >= 28 && mb[i].key <= 55 && mb[i].bends.empty());
+            if (src != nullptr)
+            {
+                const auto& s = *std::find_if (sung.begin(), sung.end(), [&] (auto& x) { return x.start == src->start; });
+                CHECK_MSG (s.end - s.start >= 0.06, "run %d: a sung blip (%.3f s) is exported", run, s.end - s.start);
+                CHECK ((mb[i].key - s.key) % 12 == 0);
+            }
+            if (i + 1 < mb.size())
+            {
+                CHECK_MSG (mb[i].end <= mb[i + 1].start + 1e-9, "run %d: overlap at %zu", run, i);
+                // two faithful-bass neighbours joined by legato stay joined after quantise
+                for (size_t k = 0; src != nullptr && k + 1 < fb.size(); ++k)
+                    if (&fb[k] == src && fb[k].end == fb[k + 1].start && std::abs (snap (fb[k + 1].start) - mb[i + 1].start) < 1e-9)
+                    {
+                        CHECK_MSG (std::abs (mb[i].end - mb[i + 1].start) < 1e-9, "run %d: legato pair %zu split by quantise (%.4f)", run, i, mb[i + 1].start - mb[i].end);
+                        ++contiguous;
+                    }
+            }
+        }
+        const auto f = readSmf (writeMidiFile (mb, bassOf (m)));
+        CHECK_MSG (f.error.empty() && f.maxPoly <= 1 && f.bends == 0 && f.notes.size() == mb.size(), "run %d: %s", run, f.error.c_str());
+    }
+    std::printf ("    %d legato pairs checked after quantise\n", contiguous);
+}
+
 TEST ("legato: same key repeated with a closed gap - note-off then note-on at one tick, no stuck or overlapping note")
 {
     // 60, 60 (after the shift both are 36) with a 30 ms gap, then 72 -> 48.

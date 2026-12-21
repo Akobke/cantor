@@ -237,3 +237,10 @@ Goal: the MIDI export can play a bass part from a hummed line; CI costs a fracti
   `cantor_cli midi --bass`. Moves the whole line by octaves so the median key is nearest E2, folds any outlier
   into E1-G3, drops notes under 60 ms, closes gaps under 80 ms, sends no pitch bend (the Bend menu greys out).
   Whistle-to-MIDI split out as BL-358 (needs a higher analysis range).
+- QA S6 round 1 (accept, 1 P2 + 2 P3): Musical-mode blips survived quantise; dropping a blip left a rest the singer
+  never made; octave chosen by median alone could fold the melody upside down. All fixed: blips judged on sung
+  length before quantise, legato follows sung gaps across dropped blips, octave by fewest folds then nearest E2.
+  QA's qa_bass (17 tests) and qa_bass_defects (3 guards) in CTest.
+- QA S6 round 2 (accept, 1 P3): Faithful and Musical could land an octave apart when quantise merged a note away.
+  Fixed: the octave is chosen from the sung notes before quantise (Fm hook: both -12 now).
+- BL-348 accepted (PM). CI is blocked by GitHub billing; all 28 CTest groups pass locally on macOS.

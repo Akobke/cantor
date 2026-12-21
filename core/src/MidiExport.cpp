@@ -109,12 +109,12 @@ static void shapeTiming (std::vector<MidiNote>& out, const MidiExportOptions& o)
 
 /** Instrument shaping of the keys (BL-348): whole-octave placement, then folding into the range.
     The octave is the one needing the fewest folds (keeps the melody's shape), then the median nearest the target. */
-static void shapeKeys (std::vector<MidiNote>& out, const MidiExportOptions& o)
+static int chooseShift (const std::vector<MidiNote>& out, const MidiExportOptions& o)
 {
-    if (out.empty())
-        return;
     const bool fold = o.highestKey - o.lowestKey >= 11;
     int shift = o.transposeSemitones;
+    if (out.empty())
+        return shift;
     if (o.autoOctave)
     {
         std::vector<int> keys;
@@ -145,6 +145,13 @@ static void shapeKeys (std::vector<MidiNote>& out, const MidiExportOptions& o)
         }
         shift += best;
     }
+    return shift;
+}
+
+/** Moves every key by `shift`, then folds any outside the range by octaves. */
+static void applyShift (std::vector<MidiNote>& out, const MidiExportOptions& o, int shift)
+{
+    const bool fold = o.highestKey - o.lowestKey >= 11;
     for (auto& m : out)
     {
         int key = m.key + shift;
@@ -211,9 +218,10 @@ std::vector<MidiNote> notesToMidi (const PitchTrack& track, const NoteList& note
 
     std::sort (out.begin(), out.end(), [] (const MidiNote& l, const MidiNote& r) { return l.start < r.start; });
     shapeTiming (out, o);
+    const int shift = chooseShift (out, o); // from the sung notes, so Faithful and Musical pick the same octave
     if (musical)
         quantise (out, o);
-    shapeKeys (out, o);
+    applyShift (out, o, shift);
     return out;
 }
 

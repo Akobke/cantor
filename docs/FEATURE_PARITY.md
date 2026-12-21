@@ -196,4 +196,4 @@ Last review: Sprint 3 (2026-12-20).
 - **Differentiator (M7):** export, preview (Sprint 4) and live pitch while recording (Sprint 5) done;
   next: takes/monitoring (BL-345), Hum-to-Bass/Whistle presets (BL-348), standalone app (BL-352).
 
-| Hum-to-Bass MIDI preset (BL-348) | octave mapping into E1-G3, no bends, legato | In QA |
+| Hum-to-Bass MIDI preset (BL-348) | octave mapping into E1-G3, no bends, legato | Verified (QA S6) |

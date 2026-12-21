@@ -196,7 +196,7 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-345 | Input sensitivity, monitoring, record/playback of takes; multiple takes per session | P1 | M | todo | 344,048 |
 | BL-346 | Melody interpretation: onset/offset, legato/staccato, vibrato, bends, slides, confidence; reject or fix false notes | P1 | M | todo | 344 |
 | BL-347 | Edit MIDI before export (reuses note editor), tempo/time-signature preserved | P2 | M | todo | 340 |
-| BL-348 | Hum-to-Bass preset (octave mapping into E1-G3, no bends, blips dropped, legato) | P2 | S | in QA (Sprint 6) | 346 |
+| BL-348 | Hum-to-Bass preset (octave mapping into E1-G3, no bends, blips dropped, legato) | P2 | S | done (Sprint 6) | 346 |
 | BL-358 | Whistle-to-MIDI: analysis range up to ~3 kHz for whistled takes (detector maxHz is 1100 Hz), octave down by default | P2 | S | todo | 348 |
 | BL-349 | Rhythm-to-MIDI (beatbox/taps → drum notes) | P3 | M | todo | 264 |
 | BL-350 | Multi-take MIDI: compare takes, pick or merge best notes (with BL-445) | P2 | M | todo | 345 |
