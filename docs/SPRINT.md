@@ -217,3 +217,7 @@ finish and resetting the FIFO over it; the finish job takes it by epoch; a recor
 replaced by a later one is saved to disk (not shown). QA's repro now passes (A kept 4/4 at 0 ms) and
 `qa_live_defects` is enabled. Two qa_live checks corrected (readout after the input went silent;
 20x worker lag bound 1 s wall instead of 0.3 s). ctest 26/26.
+QA on a1aa3b3: idle-worker re-arm fixed; under load (worker rendering) A was still never saved, because
+B's finish replaced A's job while A sat set aside (P2). Fixed: a finish job first saves any older
+set-aside recording to disk (as an orphan), then takes its own. QA's busy-worker repros (2 and 3
+re-arms at 0 ms, 150 ms, restore after) all pass with 0 lost; `qa_live_defects` enabled. ctest 26/26.

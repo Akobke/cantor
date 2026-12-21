@@ -294,6 +294,13 @@ void TakeEngine::run()
             std::vector<std::vector<float>> orphans;
             {
                 std::lock_guard<std::mutex> l (captureLock);
+                if (! endedAudio.empty() && endedEpoch < job.captureEpoch)
+                {
+                    // Set aside, but a later recording's finish replaced its own (the worker was busy):
+                    // older than what is shown, so it is saved like an orphan.
+                    orphanedAudio.push_back (std::move (endedAudio));
+                    endedAudio.clear();
+                }
                 if (! endedAudio.empty() && endedEpoch == job.captureEpoch)
                 {
                     audio = std::move (endedAudio); // set aside when Transfer was armed again

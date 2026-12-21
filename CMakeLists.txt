@@ -238,4 +238,4 @@ target_link_libraries(qa_live PRIVATE
 add_test(NAME qa_live COMMAND qa_live)
 set_tests_properties(qa_live PROPERTIES TIMEOUT 900 PROCESSORS 2)  # recording tests pace a worker + message loop
 add_test(NAME qa_live_defects COMMAND qa_live defect)
-set_tests_properties(qa_live_defects PROPERTIES TIMEOUT 900)
+set_tests_properties(qa_live_defects PROPERTIES TIMEOUT 900 PROCESSORS 2)
