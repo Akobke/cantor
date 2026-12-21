@@ -44,7 +44,7 @@ Feature-level status: `docs/FEATURE_PARITY.md` (statuses per §15; Verified only
 ## Quality bars (measured in `tests/` and `cantor_cli`)
 - f0 gross error rate < 2 % on synthetic voiced material 70–1000 Hz; < 5 % on real vocals.
 - Pitch-shift accuracy ±5 cents (median over a note) for shifts within ±12 semitones.
-- Unedited passthrough: ≥ 25 dB SNR vs source (PSOLA identity) — target ≥ 40 dB by M7.
+- Unedited passthrough: ≥ 25 dB SNR vs source (PSOLA identity) — ≥ 40 dB met (BL-072); old milestone numbers M1–M4 refer to the MVP only.
 - Formant preservation: spectral envelope distance after ±5 st shift below threshold (TESTING.md).
 - No discontinuities: max sample-to-sample step of output ≤ that of source × 1.5.
 
