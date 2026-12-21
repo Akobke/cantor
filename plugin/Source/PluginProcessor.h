@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 
+#include "Published.h"
 #include "TakeEngine.h"
 #include "cantor/MidiExport.h"
 
@@ -74,6 +75,13 @@ public:
         notes placed at their song position (time 0 = song start). Empty without a take. */
     std::vector<uint8_t> exportMidi (bool musical) const;
     double getHostBpm() const { return hostBpm.load(); }
+
+    /** MIDI preview (BL-343): playback plays the exported notes on a simple synth instead of the vocal. */
+    void setMidiPreview (bool on, bool musical);
+    bool isMidiPreview() const { return midiPreviewOn.load(); }
+    bool isMidiPreviewMusical() const { return midiPreviewMusical; }
+    /** Message thread, called regularly: re-renders the preview when notes, mode, tempo or scale changed. */
+    void updateMidiPreview();
     double getProcessingSampleRate() const { return getSampleRate() > 0 ? getSampleRate() : 44100.0; }
 
     static constexpr int stateVersion = 1;
@@ -83,6 +91,11 @@ private:
     void notesChanged();
 
     TakeEngine engine;
+    Published<RenderedTake> midiPreview;
+    std::atomic<bool> midiPreviewOn { false };
+    bool midiPreviewMusical = false;
+    struct MidiPreviewKey { const TakeData* take = nullptr; cantor::NoteList notes; bool musical = false; double bpm = 0.0; uint32_t scale = 0; bool operator== (const MidiPreviewKey& o) const { return take == o.take && notes == o.notes && musical == o.musical && bpm == o.bpm && scale == o.scale; } };
+    MidiPreviewKey midiPreviewKey;
 
     // Message thread.
     std::shared_ptr<const TakeData> take;

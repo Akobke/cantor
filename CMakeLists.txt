@@ -26,7 +26,8 @@ add_library(cantor_core STATIC
     core/src/NoteSegmenter.cpp
     core/src/PitchCurve.cpp
     core/src/Resynth.cpp
-    core/src/MidiExport.cpp)
+    core/src/MidiExport.cpp
+    core/src/MidiPreview.cpp)
 target_include_directories(cantor_core PUBLIC core/include)
 target_compile_options(cantor_core PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/W3,-Wall -Wextra>)
 set_target_properties(cantor_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -183,3 +184,29 @@ add_test(NAME qa_detection COMMAND qa_detection)
 set_tests_properties(qa_detection PROPERTIES TIMEOUT 600)
 add_test(NAME qa_detection_defects COMMAND qa_detection defect)
 set_tests_properties(qa_detection_defects PROPERTIES TIMEOUT 600)
+
+# QA, Sprint 4 Hum-to-MIDI export (D-012): strict SMF reader + juce::MidiFile, core and plugin export.
+# qa_midi_defects: regression guards for the Sprint 4 MIDI defects QA found (fixed).
+juce_add_console_app(qa_midi PRODUCT_NAME "qa_midi")
+juce_generate_juce_header(qa_midi)
+target_sources(qa_midi PRIVATE
+    tests/qa_midi.cpp
+    plugin/Source/PluginProcessor.cpp
+    plugin/Source/PluginEditor.cpp
+    plugin/Source/TakeEngine.cpp
+    plugin/Source/NoteEditor.cpp)
+target_include_directories(qa_midi PRIVATE tests plugin/Source)
+target_compile_definitions(qa_midi PRIVATE
+    ${CANTOR_JUCE_DEFINITIONS}
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    JucePlugin_Name="Cantor")
+target_link_libraries(qa_midi PRIVATE
+    cantor_core
+    juce::juce_audio_utils
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+add_test(NAME qa_midi COMMAND qa_midi)
+set_tests_properties(qa_midi PROPERTIES TIMEOUT 600)
+add_test(NAME qa_midi_defects COMMAND qa_midi defect)
+set_tests_properties(qa_midi_defects PROPERTIES TIMEOUT 600)

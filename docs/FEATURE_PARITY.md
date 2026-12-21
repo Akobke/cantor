@@ -133,7 +133,7 @@ Last review: Sprint 3 (2026-12-20).
 | Live mic capture, low latency, live display | — (differentiator) | Not Started | — | — | M7 BL-344 | — |
 | Sensitivity, monitoring, record/playback, takes | — | Not Started | — | — | M7 BL-345 | — |
 | Onset/offset, legato/staccato, vibrato, bends, slides, confidence | — | Implemented (offline analysis) | AnalysisTests | Not streaming | M7 BL-346 | — |
-| MIDI preview and instrument audition | — | Not Started | — | — | M7 BL-343 | — |
+| MIDI preview and instrument audition | — | QA Testing (built-in synth) | MidiTests, qa_plugin_integration | Simple synth only; no MIDI out to an instrument | Sprint 4 BL-343 | pending |
 | Edit MIDI before export; tempo preserved | — | Not Started | — | — | M7 BL-347 | — |
 | Hum-to-Bass, Whistle-to-MIDI | — | Not Started | — | — | M7 BL-348 | — |
 | Rhythm-to-MIDI | — | Not Started | — | — | M10 BL-349 | — |

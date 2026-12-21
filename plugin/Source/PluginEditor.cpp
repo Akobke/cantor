@@ -67,7 +67,8 @@ namespace
 bool CantorAudioProcessorEditor::writeMidi (const juce::File& file)
 {
     const auto bytes = audioProcessor.exportMidi (midiModeBox.getSelectedId() == 2);
-    if (bytes.empty() || audioProcessor.getNotes().empty())
+    const auto& notes = audioProcessor.getNotes();
+    if (bytes.empty() || std::none_of (notes.begin(), notes.end(), [] (const cantor::Note& n) { return ! n.muted; }))
     {
         statusLabel.setText ("No notes to export", juce::dontSendNotification);
         return false;
@@ -86,7 +87,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &transferButton, &loadButton, &playButton, &undoButton, &redoButton,
                                                               &mergeButton, &muteButton, &correctButton, &correctStrength,
                                                               &keyLabel, &keyBox, &scaleBox, &strengthLabel, &driftLabel, &driftSlider, &modulationLabel, &modulationSlider,
-                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton })
+                                                              &statusLabel, &noteEditor, &midiModeBox, &exportMidiButton, &hearMidiButton })
         addAndMakeVisible (c);
 
     // ---- Hum-to-MIDI export ----------------------------------------------------------------
@@ -94,10 +95,16 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     midiModeBox.setSelectedId (1, juce::dontSendNotification);
     midiModeBox.setTooltip ("MIDI export. Faithful: keys nearest the sung pitch, pitch bend keeps every nuance (bend range 2 st). "
                             "Musical: keys snapped to the Key/Scale, timing quantised to 1/16 at the host tempo, bend keeps only vibrato and slides.");
+    hearMidiButton.setClickingTogglesState (true);
+    hearMidiButton.setTooltip ("Play the MIDI on a simple built-in synth instead of the vocal (with the host or Play), to check the export by ear.");
+    hearMidiButton.onClick = midiModeBox.onChange = [this] { audioProcessor.setMidiPreview (hearMidiButton.getToggleState(), midiModeBox.getSelectedId() == 2); };
+    hearMidiButton.setToggleState (audioProcessor.isMidiPreview(), juce::dontSendNotification);
+    midiModeBox.setSelectedId (audioProcessor.isMidiPreviewMusical() ? 2 : 1, juce::dontSendNotification);
     exportMidiButton.setTooltip ("Save the notes as a MIDI file. Notes sit at their song position, so the file lines up when placed at the start of the song.");
     exportMidiButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Export MIDI", juce::File (openSettings()->getValue (midiFolderKey)).getChildFile ("Cantor vocal.mid"), "*.mid");
+        chooser = std::make_unique<juce::FileChooser> ("Export MIDI", (openSettings()->getValue (midiFolderKey).isNotEmpty() ? juce::File (openSettings()->getValue (midiFolderKey))
+                                                                                                   : juce::File::getSpecialLocation (juce::File::userMusicDirectory)).getChildFile ("Cantor vocal.mid"), "*.mid");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                               [this] (const juce::FileChooser& fc)
                               {
@@ -311,6 +318,8 @@ void CantorAudioProcessorEditor::timerCallback()
 {
     // Playhead and transport state change on the audio thread.
     noteEditor.updatePlayhead();
+    if (audioProcessor.isMidiPreview())
+        audioProcessor.updateMidiPreview();
     updateButtons();
 }
 
@@ -340,7 +349,8 @@ void CantorAudioProcessorEditor::resized()
     place (muteButton, 52, 14);
     place (midiModeBox, 86);
     place (exportMidiButton, 92);
-    place (*midiDragHandle, 76, 10);
+    place (*midiDragHandle, 76);
+    place (hearMidiButton, 76, 10);
     statusLabel.setBounds (bar);
 
     bar = toolbar.reduced (0, 2);

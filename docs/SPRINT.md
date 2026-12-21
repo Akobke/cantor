@@ -172,3 +172,8 @@ Goal: the analysed vocal becomes editable MIDI in the DAW. Order: offline export
 | BL-340 Vocal-to-MIDI export (keys, velocity, bend, SMF) | review | MidiTests (5), integration "MIDI export at host tempo and song position", JUCE reads back the user's vocal: 120 notes, 3173 bends |
 | BL-341 Drag MIDI into the DAW | review | Needs the user's check in Live (drag cannot be automated) |
 | BL-342 Faithful / Musical modes (Musical uses Key/Scale + host tempo) | review | MidiTests musical: scale snap, grid, half strength, bend excludes offset |
+| BL-343 Hear MIDI: built-in synth plays the export instead of the vocal | review | MidiTests "midi preview", integration "Hear MIDI plays the notes on the synth, then the vocal again"; lock-free slot (Published.h), no audio-thread allocation |
+QA on BL-340–342 (aa89122): accept; 4 × P3 fixed (tempo < 3.58 bpm overflowed the tempo event → clamped
+10–999 bpm in the file, times unchanged; CLI rejects bpm ≤ 0 / bad grid / strength; all-muted export says
+"No notes to export"; first Export dialog opens in Music, not the disk root). QA suite qa_midi (23) +
+qa_midi_defects (2) now in CTest. Bend range option → BL-353.

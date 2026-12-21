@@ -186,7 +186,8 @@ void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     if (hostPlaying || preview)
         playhead.store (position);
 
-    const auto* rendered = engine.acquire();
+    const auto* midiRendered = midiPreviewOn.load() ? midiPreview.acquire() : nullptr;
+    const auto* rendered = midiRendered != nullptr ? midiRendered : engine.acquire();
     if (rendered != nullptr && (hostPlaying || preview))
     {
         const auto& audio = rendered->audio;
@@ -211,7 +212,10 @@ void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     {
         buffer.clear();
     }
-    engine.release();
+    if (midiRendered != nullptr)
+        midiPreview.release();
+    else
+        engine.release();
 
     if (preview)
         previewPosition.store (position + numSamples);
@@ -487,4 +491,36 @@ std::vector<uint8_t> CantorAudioProcessor::exportMidi (bool musical) const
     o.offsetSeconds = (double) t->timelineStart / t->sampleRate;
     o.scale = getScale();
     return cantor::writeMidiFile (cantor::notesToMidi (t->analysis.track, notes, (int64_t) t->audio.size(), o), o);
+}
+
+void CantorAudioProcessor::setMidiPreview (bool on, bool musical)
+{
+    midiPreviewMusical = musical;
+    updateMidiPreview();
+    midiPreviewOn.store (on);
+}
+
+void CantorAudioProcessor::updateMidiPreview()
+{
+    const auto* t = getTake();
+    MidiPreviewKey key { t, notes, midiPreviewMusical, hostBpm.load(), packedScale.load() };
+    if (key == midiPreviewKey)
+        return;
+    midiPreviewKey = std::move (key);
+    if (t == nullptr)
+    {
+        midiPreview.publish (nullptr);
+        return;
+    }
+    cantor::MidiExportOptions o;
+    o.mode = midiPreviewMusical ? cantor::MidiExportOptions::Mode::musical : cantor::MidiExportOptions::Mode::faithful;
+    o.bpm = hostBpm.load();
+    o.offsetSeconds = (double) t->timelineStart / t->sampleRate;
+    o.scale = getScale();
+    auto next = std::make_unique<RenderedTake>();
+    next->timelineStart = t->timelineStart;
+    // One second past the take: musical quantising can move the last note later.
+    next->audio = cantor::renderMidiPreview (cantor::notesToMidi (t->analysis.track, notes, (int64_t) t->audio.size(), o),
+                                             t->sampleRate, o.offsetSeconds, (int64_t) t->audio.size() + (int64_t) t->sampleRate);
+    midiPreview.publish (std::move (next));
 }

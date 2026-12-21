@@ -137,17 +137,21 @@ std::vector<uint8_t> writeMidiFile (const std::vector<MidiNote>& notes, const Mi
 {
     struct Event { uint32_t tick; int order; std::vector<uint8_t> bytes; };
     std::vector<Event> events;
-    const double ticksPerSecond = o.bpm / 60.0 * o.ticksPerQuarter;
+    // The tempo meta event holds at most 2^24 - 1 us per quarter (3.58 bpm); times stay right in
+    // seconds whatever tempo the file says, so clamp the tempo written, not the notes.
+    const double bpm = std::isfinite (o.bpm) ? std::clamp (o.bpm, 10.0, 999.0) : 120.0;
+    const double ticksPerSecond = bpm / 60.0 * o.ticksPerQuarter;
     auto tick = [&] (double seconds) { return (uint32_t) std::max (0.0, std::round (seconds * ticksPerSecond)); };
     const uint8_t ch = (uint8_t) std::clamp (o.channel, 0, 15);
-    const double range = std::max (1, o.bendRangeSemitones);
+    const int bendRange = std::clamp (o.bendRangeSemitones, 1, 24);
+    const double range = bendRange;
     auto bend = [&] (double semitones)
     {
         const int v = std::clamp ((int) std::lround (8192.0 + semitones / range * 8191.0), 0, 16383);
         return std::vector<uint8_t> { (uint8_t) (0xe0 | ch), (uint8_t) (v & 0x7f), (uint8_t) (v >> 7) };
     };
 
-    const auto usPerQuarter = (uint32_t) std::lround (60'000'000.0 / o.bpm);
+    const auto usPerQuarter = (uint32_t) std::lround (60'000'000.0 / bpm);
     events.push_back ({ 0, 0, { 0xff, 0x51, 0x03, (uint8_t) (usPerQuarter >> 16), (uint8_t) (usPerQuarter >> 8), (uint8_t) usPerQuarter } });
     int log2Denominator = 0;
     while ((1 << log2Denominator) < o.denominator && log2Denominator < 7) ++log2Denominator;
@@ -155,7 +159,7 @@ std::vector<uint8_t> writeMidiFile (const std::vector<MidiNote>& notes, const Mi
     if (o.pitchBend)
         for (const auto& b : std::vector<std::vector<uint8_t>> {
                  { (uint8_t) (0xb0 | ch), 101, 0 }, { (uint8_t) (0xb0 | ch), 100, 0 },
-                 { (uint8_t) (0xb0 | ch), 6, (uint8_t) std::clamp (o.bendRangeSemitones, 1, 24) }, { (uint8_t) (0xb0 | ch), 38, 0 },
+                 { (uint8_t) (0xb0 | ch), 6, (uint8_t) bendRange }, { (uint8_t) (0xb0 | ch), 38, 0 },
                  { (uint8_t) (0xb0 | ch), 101, 127 }, { (uint8_t) (0xb0 | ch), 100, 127 } })
             events.push_back ({ 0, 1, b });
 

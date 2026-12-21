@@ -3,6 +3,7 @@
 #include "TestHarness.h"
 
 #include "cantor/MidiExport.h"
+#include "cantor/PitchDetector.h"
 #include "cantor/Resynth.h"
 
 #include <cmath>
@@ -235,4 +236,26 @@ TEST ("midi: empty and silent takes give a valid empty file")
     const auto p = parse (writeMidiFile (notes));
     CHECK (notes.empty() && p.valid && p.notes.empty());
     CHECK (parse (writeMidiFile ({})).valid);
+}
+
+TEST ("midi preview: the synth plays keys, bends and levels, silent between notes, no clicks")
+{
+    const double sr = 44100.0;
+    MidiNote a; a.start = 0.1; a.end = 0.5; a.key = 57; a.velocity = 127;
+    MidiNote b; b.start = 0.7; b.end = 1.2; b.key = 60; b.velocity = 64;
+    b.bends = { { 0.0, 0.0 }, { 0.25, 0.0 }, { 0.26, 1.0 } }; // up a semitone after 0.26 s
+    const double from = 0.05; // sample 0 = file time 0.05 s
+    const auto x = renderMidiPreview ({ a, b }, sr, from, (int64_t) (1.4 * sr));
+    const auto track = PitchDetector().analyse (x.data(), (int64_t) x.size(), sr);
+    auto at = [&] (double t0, double t1) { return signals::medianMidi (track, t0 - from, t1 - from); };
+    CHECK_MSG (std::abs (at (0.2, 0.45) - 57.0) < 0.05, "A3 plays at %.2f", at (0.2, 0.45));
+    CHECK_MSG (std::abs (at (0.75, 0.93) - 60.0) < 0.05, "C4 plays at %.2f", at (0.75, 0.93));
+    CHECK_MSG (std::abs (at (1.0, 1.15) - 61.0) < 0.05, "bent C4 plays at %.2f", at (1.0, 1.15));
+    auto rmsAt = [&] (double t0, double t1) { return signals::rms (x, (size_t) ((t0 - from) * sr), (size_t) ((t1 - from) * sr)); };
+    CHECK_MSG (rmsAt (0.56, 0.68) < 1e-6 && rmsAt (0.06, 0.095) < 1e-6, "sound between notes: %g", rmsAt (0.56, 0.68));
+    const double ratio = rmsAt (0.75, 0.9) / rmsAt (0.2, 0.4);
+    CHECK_MSG (std::abs (20 * std::log10 (ratio) + 12.0) < 1.0, "velocity 64 vs 127: %.1f dB (expected about -12)", 20 * std::log10 (ratio));
+    float peak = 0.0f; for (float v : x) peak = std::max (peak, std::abs (v));
+    CHECK_MSG (signals::maxStep (x, 0, x.size()) < 0.05f && peak < 0.5f, "step %.3f, peak %.2f", signals::maxStep (x, 0, x.size()), peak);
+    CHECK (renderMidiPreview ({}, sr, 0.0, 100).size() == 100 && renderMidiPreview ({ a }, sr, 0.0, 0).empty());
 }

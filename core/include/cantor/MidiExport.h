@@ -48,6 +48,10 @@ struct MidiNote
 std::vector<MidiNote> notesToMidi (const PitchTrack& track, const NoteList& notes, int64_t numSamples,
                                    const MidiExportOptions& options = {});
 
+/** A simple synth voice playing `notes` (BL-343, MIDI preview): harmonic tone at key + pitch bend,
+    5 ms attack, 30 ms release, level from velocity. Sample 0 is file time `fromSeconds`. */
+std::vector<float> renderMidiPreview (const std::vector<MidiNote>& notes, double sampleRate, double fromSeconds, int64_t length);
+
 /** Standard MIDI File (format 0) with tempo, time signature, bend range and the notes. */
 std::vector<uint8_t> writeMidiFile (const std::vector<MidiNote>& notes, const MidiExportOptions& options = {});
 

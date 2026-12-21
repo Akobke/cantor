@@ -14,6 +14,7 @@
 #include "cantor/Resynth.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 
 namespace
@@ -252,6 +253,11 @@ namespace
                 o.scale = { args[i + 2] == "minor" ? cantor::Scale::Type::minor : cantor::Scale::Type::major, args[i + 1].getIntValue() };
                 i += 2;
             }
+        }
+        if (! (o.bpm > 0.0 && std::isfinite (o.bpm)) || ! (o.gridBeats > 0.0) || ! (o.quantiseStrength >= 0.0 && o.quantiseStrength <= 1.0))
+        {
+            std::fprintf (stderr, "--bpm and --grid must be positive numbers, --strength between 0 and 1\n");
+            return 2;
         }
         const auto notes = cantor::notesToMidi (an.track, an.notes, (int64_t) a.mono.size(), o);
         const auto bytes = cantor::writeMidiFile (notes, o);

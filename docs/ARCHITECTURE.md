@@ -69,3 +69,15 @@ restored take is shown, saving writes the restored state unchanged (so a slow lo
 or an early save loses nothing). A recording and a load pending together are handled older first.
 Writes to the shown take, notes and restored state share one lock with `getStateInformation`.
 Gestures belong to the take they began on.
+
+## Hum-to-MIDI (D-012, Sprint 4+)
+- `core/MidiExport`: notes → `MidiNote` (key, velocity, bends) → SMF bytes; `renderMidiPreview` synth.
+- Plugin: `exportMidi()` / Export / Drag (message thread); Hear MIDI renders the synth on the message
+  thread and hands it to the audio thread through `Published<RenderedTake>` (same lock-free scheme
+  as the engine's render; the audio thread uses it instead of the vocal while on).
+- **Live capture (BL-344, planned):** the audio thread pushes input into the existing capture FIFO;
+  a streaming analyser on the worker runs the YIN candidate stage per hop as audio arrives and a
+  fixed-lag Viterbi (~60 ms look-ahead) so the live pitch line lags the voice by ≤ 30 ms of display
+  latency plus the lag. Live notes are provisional (drawn hollow) until the full offline analysis of
+  the take replaces them when recording stops; MIDI is exported from the final notes. Nothing
+  heavier than a FIFO write happens on the audio thread.

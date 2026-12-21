@@ -1791,3 +1791,47 @@ TEST ("integration: MIDI export at host tempo and song position")
     CHECK_MSG (ons == (int) notes.size() - 1, "%d notes after muting one of %zu", ons, notes.size());
     file.deleteFile();
 }
+
+// MIDI preview (BL-343): with Hear MIDI on, playback is the synth at the notes' pitches; off, the vocal again.
+TEST ("integration: Hear MIDI plays the notes on the synth, then the vocal again")
+{
+    const auto file = melodyFile (4.0, 0.0);
+    const auto state = projectWith (file, 1.0, 44100.0, 44100 * 2);
+    FakeHead head;
+    head.bpm = 120.0;
+    Proc p;
+    setup (p, head, 44100.0, 1, 512);
+    restore (p, state);
+    settle (p, 44100.0);
+    const auto* t = p.getTake();
+    if (t == nullptr || p.getNotes().size() < 3) { CHECK (false); return; }
+    const auto notes = p.getNotes();
+    auto pitchOf = [&] (const std::vector<float>& out, const cantor::Note& n)
+    {
+        const auto track = cantor::PitchDetector().analyse (out.data(), (int64_t) out.size(), 44100.0);
+        return signals::medianMidi (track, (double) n.start / 44100.0 + 0.05, (double) n.end / 44100.0 - 0.05);
+    };
+    const juce::int64 from = t->timelineStart, len = 44100 * 2;
+    auto silence = [] (int, juce::int64) { return 0.0f; };
+
+    p.setMidiPreview (true, false);
+    const auto synth = run (p, head, from, len, silence, { { 512 } })[0];
+    p.setMidiPreview (false, false);
+    const auto vocal = run (p, head, from, len, silence, { { 512 } })[0];
+    for (size_t k = 0; k < 3; ++k)
+    {
+        const double expected = std::round (notes[k].pitch());
+        CHECK_MSG (std::abs (pitchOf (synth, notes[k]) - expected) < 0.1, "note %zu: synth at %.2f, expected %.0f", k, pitchOf (synth, notes[k]), expected);
+        CHECK_MSG (std::abs (pitchOf (vocal, notes[k]) - notes[k].pitch()) < 0.1, "note %zu: vocal at %.2f after Hear MIDI off", k, pitchOf (vocal, notes[k]));
+    }
+    // The synth sounds different from the vocal render (it is not the vocal playing).
+    CHECK (maxDiff (synth, vocal) > 0.05f);
+    // Edits reach the preview: shift every note up 2 st.
+    p.setMidiPreview (true, false);
+    CHECK (p.applyEdit ([] (cantor::NoteList& n) { return shiftAll (n, 3.0); }));
+    p.updateMidiPreview();
+    const auto shifted = run (p, head, from, len, silence, { { 512 } })[0];
+    CHECK_MSG (std::abs (pitchOf (shifted, notes[0]) - (std::round (notes[0].originalPitch) + 3.0)) < 0.1, "after the edit the synth plays %.2f", pitchOf (shifted, notes[0]));
+    p.setMidiPreview (false, false);
+    file.deleteFile();
+}
