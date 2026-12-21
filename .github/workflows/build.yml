@@ -1,9 +1,26 @@
 name: Build
 
+# Cost (private repo: macOS minutes bill 10x, Windows 2x):
+# - push to main: Windows builds and runs every test (it is the platform not tested before a push);
+#   macOS only builds the plug-ins (the full suite runs locally on macOS before every push:
+#   tools/test_local.sh). Docs-only pushes do not run.
+# - weekly and on demand (Actions > Build > Run workflow, "macOS tests"): macOS tests too.
+# - Compiler caches (ccache / sccache) keep JUCE from being recompiled on every run.
+
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  schedule:
+    - cron: '0 6 * * 1'
   workflow_dispatch:
+    inputs:
+      macos_tests:
+        description: 'Run the macOS tests too'
+        type: boolean
+        default: true
 
 concurrency:
   group: build-${{ github.ref }}
@@ -20,26 +37,53 @@ jobs:
         include:
           - name: macOS
             os: macos-latest
-            configure: -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+            launcher: ccache
+            configure: '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"'
+            plugins: Cantor_VST3 Cantor_AU Cantor_Standalone
           - name: Windows
             os: windows-latest
-            configure: -A x64
+            launcher: sccache
+            configure: ""
+            plugins: Cantor_VST3 Cantor_Standalone
+
+    env:
+      RUN_TESTS: ${{ matrix.name == 'Windows' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.macos_tests) }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Ninja
-        if: runner.os == 'macOS'
-        run: brew install ninja
+      - name: Compiler cache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ matrix.name }}
+          variant: ${{ matrix.launcher }}
+          max-size: 2G
+
+      - name: Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
 
       - name: Configure
-        run: cmake -B build ${{ matrix.configure }} -DCANTOR_COPY_PLUGIN=OFF
+        shell: bash
+        run: >
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCANTOR_COPY_PLUGIN=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=${{ matrix.launcher }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ matrix.launcher }}
+          ${{ matrix.configure }}
 
-      - name: Build
-        run: cmake --build build --config Release --parallel
+      - name: Build plug-ins
+        if: env.RUN_TESTS != 'true'
+        run: cmake --build build --target ${{ matrix.plugins }} --parallel
+
+      - name: Build all
+        if: env.RUN_TESTS == 'true'
+        run: cmake --build build --parallel
 
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure -j3
+        if: env.RUN_TESTS == 'true'
+        run: ctest --test-dir build --output-on-failure -j3
 
       - name: Upload plugins
         uses: actions/upload-artifact@v4

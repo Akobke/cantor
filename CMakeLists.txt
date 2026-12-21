@@ -108,29 +108,35 @@ target_link_libraries(cantor_cli PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 
-# ---- QA tests (owned by QA) ---------------------------------------------------
-# Headless integration test: the plugin sources compiled into a console app so the
-# processor can be driven with a fake play head and a pumped message loop.
-juce_add_console_app(qa_plugin_integration PRODUCT_NAME "qa_plugin_integration")
-juce_generate_juce_header(qa_plugin_integration)
-target_sources(qa_plugin_integration PRIVATE
-    tests/qa_plugin_integration.cpp
-    tests/EditorUiTests.cpp
+# ---- JUCE + plug-in sources compiled once for the QA apps ------------------------
+# The four QA apps that drive the processor and editor used to compile JUCE and the plug-in
+# sources each (most of the CI build time on Windows). They now link this library instead.
+add_library(cantor_plugin_testable STATIC
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginEditor.cpp
     plugin/Source/TakeEngine.cpp
     plugin/Source/NoteEditor.cpp)
-target_include_directories(qa_plugin_integration PRIVATE tests plugin/Source)
-target_compile_definitions(qa_plugin_integration PRIVATE
+target_include_directories(cantor_plugin_testable PUBLIC tests/support plugin/Source)
+target_compile_definitions(cantor_plugin_testable PUBLIC
     ${CANTOR_JUCE_DEFINITIONS}
+    JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+    JUCE_STANDALONE_APPLICATION=1
     JUCE_MODAL_LOOPS_PERMITTED=1
     JucePlugin_Name="Cantor")
-target_link_libraries(qa_plugin_integration PRIVATE
-    cantor_core
-    juce::juce_audio_utils
-    PUBLIC
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_warning_flags)
+target_link_libraries(cantor_plugin_testable
+    PRIVATE juce::juce_audio_utils
+    PUBLIC cantor_core juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+target_include_directories(cantor_plugin_testable INTERFACE $<TARGET_PROPERTY:cantor_plugin_testable,INCLUDE_DIRECTORIES>)
+set_target_properties(cantor_plugin_testable PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+
+# ---- QA tests (owned by QA) ---------------------------------------------------
+# Headless integration test: the plugin sources compiled into a console app so the
+# processor can be driven with a fake play head and a pumped message loop.
+add_executable(qa_plugin_integration
+    tests/qa_plugin_integration.cpp
+    tests/EditorUiTests.cpp)
+target_include_directories(qa_plugin_integration PRIVATE tests)
+target_link_libraries(qa_plugin_integration PRIVATE cantor_plugin_testable)
 # Mostly waits on the worker thread, so the tests are split over processes: run ctest -j8.
 foreach(shard RANGE 15)
     add_test(NAME qa_plugin_integration_${shard} COMMAND qa_plugin_integration --shard ${shard} 16)
@@ -155,25 +161,10 @@ target_include_directories(qa_sprint2 PRIVATE tests)
 add_test(NAME qa_sprint2 COMMAND qa_sprint2)
 
 # QA, Sprint 3 timing edits: core and plugin tests in one console app (plugin sources compiled in).
-juce_add_console_app(qa_timing PRODUCT_NAME "qa_timing")
-juce_generate_juce_header(qa_timing)
-target_sources(qa_timing PRIVATE
-    tests/qa_timing.cpp
-    plugin/Source/PluginProcessor.cpp
-    plugin/Source/PluginEditor.cpp
-    plugin/Source/TakeEngine.cpp
-    plugin/Source/NoteEditor.cpp)
-target_include_directories(qa_timing PRIVATE tests plugin/Source)
-target_compile_definitions(qa_timing PRIVATE
-    ${CANTOR_JUCE_DEFINITIONS}
-    JUCE_MODAL_LOOPS_PERMITTED=1
-    JucePlugin_Name="Cantor")
-target_link_libraries(qa_timing PRIVATE
-    cantor_core
-    juce::juce_audio_utils
-    PUBLIC
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_warning_flags)
+add_executable(qa_timing
+    tests/qa_timing.cpp)
+target_include_directories(qa_timing PRIVATE tests)
+target_link_libraries(qa_timing PRIVATE cantor_plugin_testable)
 add_test(NAME qa_timing COMMAND qa_timing)
 set_tests_properties(qa_timing PROPERTIES TIMEOUT 600)
 
@@ -190,25 +181,10 @@ set_tests_properties(qa_detection_defects PROPERTIES TIMEOUT 600)
 # QA, Sprint 4 Hum-to-MIDI export (D-012): strict SMF reader + juce::MidiFile, core and plugin export.
 # qa_midi_defects: reproductions of open defects (Hear MIDI: dropped take's synth after a restore), fail until fixed: disabled.
 # Fixed QA defects run in qa_midi as "fixed (QA S4...)" guards.
-juce_add_console_app(qa_midi PRODUCT_NAME "qa_midi")
-juce_generate_juce_header(qa_midi)
-target_sources(qa_midi PRIVATE
-    tests/qa_midi.cpp
-    plugin/Source/PluginProcessor.cpp
-    plugin/Source/PluginEditor.cpp
-    plugin/Source/TakeEngine.cpp
-    plugin/Source/NoteEditor.cpp)
-target_include_directories(qa_midi PRIVATE tests plugin/Source)
-target_compile_definitions(qa_midi PRIVATE
-    ${CANTOR_JUCE_DEFINITIONS}
-    JUCE_MODAL_LOOPS_PERMITTED=1
-    JucePlugin_Name="Cantor")
-target_link_libraries(qa_midi PRIVATE
-    cantor_core
-    juce::juce_audio_utils
-    PUBLIC
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_warning_flags)
+add_executable(qa_midi
+    tests/qa_midi.cpp)
+target_include_directories(qa_midi PRIVATE tests)
+target_link_libraries(qa_midi PRIVATE cantor_plugin_testable)
 add_test(NAME qa_midi COMMAND qa_midi)
 set_tests_properties(qa_midi PROPERTIES TIMEOUT 600 PROCESSORS 2)  # its stress tests run an audio thread + renders; counted as 2 CPUs so ctest -j does not starve timing-sensitive tests
 add_test(NAME qa_midi_defects COMMAND qa_midi defect)
@@ -216,25 +192,10 @@ set_tests_properties(qa_midi_defects PROPERTIES TIMEOUT 600)
 
 # QA, Sprint 5: live pitch while recording (BL-344) and MIDI bend range (BL-353). Core tracker + plugin capture/editor.
 # qa_live_defects: reproductions of open defects, fail until fixed: disabled.
-juce_add_console_app(qa_live PRODUCT_NAME "qa_live")
-juce_generate_juce_header(qa_live)
-target_sources(qa_live PRIVATE
-    tests/qa_live.cpp
-    plugin/Source/PluginProcessor.cpp
-    plugin/Source/PluginEditor.cpp
-    plugin/Source/TakeEngine.cpp
-    plugin/Source/NoteEditor.cpp)
-target_include_directories(qa_live PRIVATE tests plugin/Source)
-target_compile_definitions(qa_live PRIVATE
-    ${CANTOR_JUCE_DEFINITIONS}
-    JUCE_MODAL_LOOPS_PERMITTED=1
-    JucePlugin_Name="Cantor")
-target_link_libraries(qa_live PRIVATE
-    cantor_core
-    juce::juce_audio_utils
-    PUBLIC
-    juce::juce_recommended_config_flags
-    juce::juce_recommended_warning_flags)
+add_executable(qa_live
+    tests/qa_live.cpp)
+target_include_directories(qa_live PRIVATE tests)
+target_link_libraries(qa_live PRIVATE cantor_plugin_testable)
 # Two shards (every other test) so the ~105 s suite runs in parallel; each paces a worker + message loop.
 foreach(shard 0 1)
     add_test(NAME qa_live_${shard} COMMAND qa_live --shard ${shard}/2)
