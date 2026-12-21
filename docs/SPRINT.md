@@ -187,3 +187,7 @@ recording. Cause: a recording got its order number at the next processor timer t
 restore inside that window counted as older. Fix: `flushEndedCapture()` before a load/restore takes its
 number. Deterministic test "restore or load right after a recording ends wins over the recording"
 fails on the old code (both cases) and passes now. Severity P2 (user-visible: stop Transfer, load at once).
+QA on 45af837 + 121c709: accept both. P3 fixed: a dropped take bumps takeSerial (its in-flight preview
+no longer plays ~60 ms after a restore); ended-recording flush and load/restore numbering share
+`orderLock` (theoretical race). QA suite qa_midi 39 tests + defects guard; ctest 24/24.
+**BL-340, 342, 343 done (QA-verified). BL-341 drag: needs the user's check in Live.**

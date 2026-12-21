@@ -186,8 +186,8 @@ add_test(NAME qa_detection_defects COMMAND qa_detection defect)
 set_tests_properties(qa_detection_defects PROPERTIES TIMEOUT 600)
 
 # QA, Sprint 4 Hum-to-MIDI export (D-012): strict SMF reader + juce::MidiFile, core and plugin export.
-# qa_midi_defects: reproductions of open defects (Hear MIDI stale with the editor closed), fail until fixed: disabled.
-# The fixed Sprint 4 export defects run in qa_midi as "fixed (QA S4)" guards.
+# qa_midi_defects: reproductions of open defects (Hear MIDI: dropped take's synth after a restore), fail until fixed: disabled.
+# Fixed QA defects run in qa_midi as "fixed (QA S4...)" guards.
 juce_add_console_app(qa_midi PRODUCT_NAME "qa_midi")
 juce_generate_juce_header(qa_midi)
 target_sources(qa_midi PRIVATE

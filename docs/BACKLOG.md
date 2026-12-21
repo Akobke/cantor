@@ -188,10 +188,10 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 ## E17 Hum-to-MIDI Studio (§13.8, signature feature) — M7
 | ID | Story | Pri | Size | Status | Deps |
 |---|---|---|---|---|---|
-| BL-340 | Vocal-to-MIDI export from the analysed take: notes, velocity from level, pitch bend from the curve; Standard MIDI File | P1 | M | review | 011 |
-| BL-341 | MIDI drag-and-drop from the editor into the DAW (temp .mid file) | P1 | S | review | 340 |
-| BL-342 | Interpretation modes: Faithful (raw), Musical (key + tempo quantise with strength); Creative later | P1 | M | review | 340,280,284 |
-| BL-343 | MIDI preview: built-in simple synth audition; option to send MIDI out to an instrument | P2 | M | review | 340 |
+| BL-340 | Vocal-to-MIDI export from the analysed take: notes, velocity from level, pitch bend from the curve; Standard MIDI File | P1 | M | done | 011 |
+| BL-341 | MIDI drag-and-drop from the editor into the DAW (temp .mid file) | P1 | S | review (needs a manual drag check in Live) | 340 |
+| BL-342 | Interpretation modes: Faithful (raw), Musical (key + tempo quantise with strength); Creative later | P1 | M | done | 340,280,284 |
+| BL-343 | MIDI preview: built-in simple synth audition; option to send MIDI out to an instrument | P2 | M | done | 340 |
 | BL-344 | Live capture: mic/track input, low-latency (≤ 30 ms) f0 + streaming segmentation, live pitch display | P1 | L | todo | 010 |
 | BL-345 | Input sensitivity, monitoring, record/playback of takes; multiple takes per session | P1 | M | todo | 344,048 |
 | BL-346 | Melody interpretation: onset/offset, legato/staccato, vibrato, bends, slides, confidence; reject or fix false notes | P1 | M | todo | 344 |

@@ -237,6 +237,7 @@ void CantorAudioProcessor::timerCallback()
     {
         const juce::ScopedLock l (stateLock);
         take.reset();
+        ++takeSerial; // a preview of the dropped take must not play while its render finishes
         notes.clear();
         gestureStart.reset();
         history.clear();
@@ -406,6 +407,7 @@ bool CantorAudioProcessor::flushEndedCapture()
 {
     // A recording gets its place in the order when it ends, not at the next timer tick: a load or
     // restore that follows it must be newer, or the late recording would replace it.
+    const juce::ScopedLock l (orderLock);
     if (! captureEnded.exchange (false))
         return false;
     engine.finishCapture (captureStart.load(), ++lastGeneration);
@@ -414,6 +416,7 @@ bool CantorAudioProcessor::flushEndedCapture()
 
 void CantorAudioProcessor::loadAudioFile (const juce::File& file)
 {
+    const juce::ScopedLock l (orderLock); // a recording ending meanwhile is ordered before the load
     flushEndedCapture();
     engine.loadFile (file, 0, std::nullopt, true, ++lastGeneration);
 }
@@ -473,6 +476,7 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
 
     // The restored state replaces whatever was shown or loading, also when it has no take.
     const auto path = state["takeFile"].toString();
+    const juce::ScopedLock orderScope (orderLock); // see flushEndedCapture
     flushEndedCapture();
     const uint64_t generation = ++lastGeneration;
     {

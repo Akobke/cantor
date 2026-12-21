@@ -1266,9 +1266,376 @@ TEST ("hear midi: re-render cost on the message thread for a 5 min take (each ed
 }
 
 // =========================================================================================
+// QA of 45af837 (Hear MIDI on its own thread) and 121c709 (recording order vs load/restore)
+// =========================================================================================
+namespace
+{
+/** Loads `f` into a fresh processor at `sr` and waits until it has notes. */
+bool ready (CantorAudioProcessor& p, PlayHead2& head, const juce::File& f, double sr)
+{
+    setupProc (p, head, sr);
+    p.loadAudioFile (f);
+    settleProc (p, sr);
+    return p.getTake() != nullptr && ! p.getNotes().empty();
+}
+
+/** True when `x[0..n)` is non-silent and equal to `ref` at `pos` (that buffer is what is playing). */
+bool playing (const float* x, int n, const std::vector<float>& ref, int64_t pos)
+{
+    bool loud = false;
+    for (int i = 0; i < n; ++i)
+    {
+        const auto k = pos + i;
+        const float r = k >= 0 && k < (int64_t) ref.size() ? ref[(size_t) k] : 0.0f;
+        if (x[i] != r) return false;
+        loud = loud || r != 0.0f;
+    }
+    return loud;
+}
+
+/** Plays `src` from t0 with transfer armed, then stops the host. */
+void recordTake (CantorAudioProcessor& p, PlayHead2& head, const std::vector<float>& src, int64_t t0)
+{
+    juce::MidiBuffer midi;
+    p.setTransferArmed (true);
+    auto blockAt = [&] (int64_t pos, bool hostPlays)
+    {
+        juce::AudioBuffer<float> buf (1, 512);
+        for (int i = 0; i < 512; ++i) { const auto k = pos + i - t0; buf.setSample (0, i, k >= 0 && k < (int64_t) src.size() ? src[(size_t) k] : 0.0f); }
+        head.playing = hostPlays;
+        head.pos = pos;
+        p.processBlock (buf, midi);
+    };
+    blockAt (t0 - 512, false);
+    for (int64_t pos = t0; pos < t0 + (int64_t) src.size(); pos += 512) blockAt (pos, true);
+    blockAt (t0 + (int64_t) src.size() + 512, false);
+}
+
+juce::MemoryBlock stateOf (const juce::File& f, double shift)
+{
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    juce::MemoryBlock mb;
+    if (! ready (p, head, f, 44100.0)) return mb;
+    p.applyEdit ([shift] (NoteList& n) { for (auto& q : n) q.pitchShift = shift; return true; });
+    p.getStateInformation (mb);
+    p.releaseResources();
+    return mb;
+}
+}
+
+TEST ("thread: destroying the processor while a long preview render runs")
+{
+    const double sr = 44100.0;
+    std::vector<Sung> parts;
+    for (int k = 0; k < 300; ++k) parts.push_back ({ 0.2 + 1.0 * k, 0.7, [k] (double t) { return hzOf (55 + k % 12 + 0.3 * std::sin (2 * M_PI * 5.5 * t)); } });
+    const auto f = wavOf (sing (sr, 301.0, parts), sr, "dtor_long.wav");
+    double worst = 0;
+    for (int rep = 0; rep < 2; ++rep)
+    {
+        PlayHead2 head;
+        auto p = std::make_unique<CantorAudioProcessor>();
+        if (! ready (*p, head, f, sr)) { CHECK (false); return; }
+        p->setMidiPreview (true, rep == 1);
+        juce::Thread::sleep (rep == 0 ? 1 : 60); // render just started / well under way
+        p->applyEdit ([] (NoteList& n) { n[5].pitchShift = 2.0; return true; });
+        p->updateMidiPreview(); // a second request queued behind the running one
+        const auto t0 = std::chrono::steady_clock::now();
+        p.reset();
+        worst = std::max (worst, std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count());
+    }
+    std::printf ("    processor destroyed during a 5 min preview render: %.0f ms (render ~%s)\n", worst, "200 ms");
+    CHECK_MSG (worst < 1500, "destructor took %.0f ms", worst);
+    // short takes, many create/toggle/destroy cycles with an audio thread running
+    const auto g = wavOf (five (sr), sr, "dtor_short.wav");
+    for (int rep = 0; rep < 15; ++rep)
+    {
+        PlayHead2 head;
+        auto p = std::make_unique<CantorAudioProcessor>();
+        if (! ready (*p, head, g, sr)) { CHECK (false); return; }
+        std::atomic<bool> stop { false };
+        std::thread audio ([&]
+        {
+            juce::MidiBuffer midi; juce::AudioBuffer<float> buf (1, 512); int64_t pos = 0;
+            while (! stop) { head.playing = true; head.pos = pos; p->processBlock (buf, midi); pos = (pos + 512) % 100000; }
+        });
+        for (int k = 0; k < rep; ++k) { p->setMidiPreview (k % 2 == 0, k % 3 == 0); p->applyEdit ([k] (NoteList& n) { n[0].pitchShift = k; return true; }); p->updateMidiPreview(); }
+        stop = true;
+        audio.join();
+        p.reset();
+    }
+    f.deleteFile();
+    g.deleteFile();
+}
+
+TEST ("thread: rapid toggling and mode flips while playing - every block is the vocal or the current synth")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "toggle.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    if (! ready (p, head, f, sr)) { CHECK (false); return; }
+    const auto len = (int64_t) p.getTake()->audio.size();
+    const auto vocal = play (p, head, 0, len);
+    const auto faithful = expectedSynth (p, false, 120.0), musical = expectedSynth (p, true, 120.0);
+    std::atomic<bool> stop { false };
+    std::atomic<int> blocks { 0 }, bad { 0 }, synthBlocks { 0 };
+    audioAllocs = 0;
+    std::thread audio ([&]
+    {
+        juce::MidiBuffer midi; juce::AudioBuffer<float> buf (1, 512); int64_t pos = 0;
+        while (! stop)
+        {
+            buf.clear();
+            head.playing = true; head.pos = pos;
+            inAudio = true; p.processBlock (buf, midi); inAudio = false;
+            const float* x = buf.getReadPointer (0);
+            const bool isVocal = std::equal (x, x + 512, vocal.begin() + pos);
+            const bool isSynth = std::equal (x, x + 512, faithful.begin() + pos) || std::equal (x, x + 512, musical.begin() + pos);
+            if (! isVocal && ! isSynth) ++bad;
+            synthBlocks += isSynth && ! isVocal;
+            ++blocks;
+            pos = (pos + 512) % (len / 512 * 512 - 512);
+        }
+    });
+    for (int k = 0; k < 2000; ++k)
+    {
+        p.setMidiPreview (k % 2 == 0, (k / 2) % 2 == 0);
+        if (k % 50 == 0) pump (1);
+    }
+    for (int k = 0; k < 200; ++k) { p.setMidiPreview (true, k % 2 == 0); pump (1); }
+    stop = true;
+    audio.join();
+    std::printf ("    %d blocks during 2200 toggles: %d synth blocks, %d neither vocal nor a synth\n", blocks.load(), synthBlocks.load(), bad.load());
+    CHECK_MSG (bad.load() == 0 && audioAllocs.load() == 0, "%d wrong blocks, %d audio allocations", bad.load(), audioAllocs.load());
+    p.setMidiPreview (false, false);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("thread: many queued edits - the latest wins")
+{
+    const double sr = 44100.0;
+    const auto f = wavOf (five (sr), sr, "queued.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    if (! ready (p, head, f, sr)) { CHECK (false); return; }
+    p.setMidiPreview (true, false);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int k = 1; k <= 300; ++k)
+    {
+        p.applyEdit ([k] (NoteList& n) { n[2].pitchShift = (k % 13) - 6; n[4].muted = k % 2; return true; });
+        p.updateMidiPreview();
+    }
+    const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+    CHECK (p.waitForMidiPreview (5000));
+    const auto len = (int64_t) p.getTake()->audio.size();
+    const auto x = play (p, head, 0, len);
+    CHECK_MSG (maxDiffOf (x, expectedSynth (p, false, 120.0), (size_t) len) == 0.0f, "after 300 queued edits the preview is not the last one");
+    std::printf ("    300 queued edits: %.1f ms on the message thread\n", ms);
+    p.setMidiPreview (false, false);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("thread: rate change during a render - the old-rate synth never plays after the take changed rate")
+{
+    const double sr = 44100.0;
+    std::vector<Sung> parts;
+    for (int k = 0; k < 60; ++k) parts.push_back ({ 0.2 + 1.0 * k, 0.7, [k] (double) { return hzOf (55 + k % 12); } });
+    const auto f = wavOf (sing (sr, 61.0, parts), sr, "ratechange.wav");
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    if (! ready (p, head, f, sr)) { CHECK (false); return; }
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000);
+    const auto old = expectedSynth (p, false, 120.0); // the 44.1 kHz synth
+    p.applyEdit ([] (NoteList& n) { n[0].pitchShift = 1.0; return true; });
+    p.updateMidiPreview(); // render in flight
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    // Play the first second over and over while the take converts; pump the timer in between.
+    int oldAfterSwap = 0, oldBeforeSwap = 0, loops = 0;
+    for (int i = 0; i < 400 && ! (p.getTake()->sampleRate == 48000.0 && p.waitForMidiPreview (0) && loops > 20); ++i, ++loops)
+    {
+        const bool swapped = p.getTake()->sampleRate == 48000.0;
+        juce::MidiBuffer midi; juce::AudioBuffer<float> buf (1, 512);
+        int oldBlocks = 0;
+        for (int64_t pos = (int64_t) (0.25 * sr); pos < (int64_t) (0.55 * sr); pos += 512)
+        {
+            buf.clear(); head.playing = true; head.pos = pos;
+            p.processBlock (buf, midi);
+            oldBlocks += playing (buf.getReadPointer (0), 512, old, pos);
+        }
+        (swapped ? oldAfterSwap : oldBeforeSwap) += oldBlocks;
+        pump (5);
+    }
+    std::printf ("    old-rate synth blocks: %d before the processor's take changed rate, %d after\n", oldBeforeSwap, oldAfterSwap);
+    {
+        // the same window with Hear MIDI off: is the vocal also still the 44.1 kHz render before the swap?
+        PlayHead2 h2;
+        CantorAudioProcessor q;
+        if (ready (q, h2, f, sr))
+        {
+            const auto oldVocal = play (q, h2, 0, (int64_t) (0.6 * sr));
+            q.setRateAndBufferSizeDetails (48000.0, 512);
+            q.prepareToPlay (48000.0, 512);
+            int before = 0, after = 0;
+            for (int i = 0; i < 400 && ! (q.getTake()->sampleRate == 48000.0 && i > 20); ++i)
+            {
+                const bool swapped = q.getTake()->sampleRate == 48000.0;
+                juce::MidiBuffer midi; juce::AudioBuffer<float> buf (1, 512);
+                int n = 0;
+                for (int64_t pos = (int64_t) (0.25 * sr); pos < (int64_t) (0.55 * sr); pos += 512)
+                {
+                    buf.clear(); h2.playing = true; h2.pos = pos;
+                    q.processBlock (buf, midi);
+                    n += playing (buf.getReadPointer (0), 512, oldVocal, pos);
+                }
+                (swapped ? after : before) += n;
+                pump (5);
+            }
+            std::printf ("    for comparison, Hear MIDI off: old-rate vocal blocks %d before the swap, %d after\n", before, after);
+            q.releaseResources();
+        }
+    }
+    CHECK_MSG (oldAfterSwap == 0, "%d blocks of the 44.1 kHz synth after the take is at 48 kHz", oldAfterSwap);
+    settleProc (p, 48000.0);
+    p.waitForMidiPreview (5000);
+    const auto len = (int64_t) p.getTake()->audio.size();
+    CHECK_MSG (maxDiffOf (play (p, head, 0, len), expectedSynth (p, false, 120.0), (size_t) len) == 0.0f, "48 kHz preview wrong after settling");
+    p.setMidiPreview (false, false);
+    p.releaseResources();
+    f.deleteFile();
+}
+
+TEST ("defect: restore to another take while a preview render runs - the dropped take's synth keeps playing until that render ends")
+{
+    const double sr = 44100.0;
+    std::vector<Sung> parts;
+    for (int k = 0; k < 120; ++k) parts.push_back ({ 0.2 + 1.0 * k, 0.7, [k] (double) { return hzOf (55 + k % 12); } });
+    const auto fa = wavOf (sing (sr, 121.0, parts), sr, "restoreA.wav");
+    const auto fb = wavOf (five (sr, 400.0), sr, "restoreB.wav");
+    const auto stateB = stateOf (fb, 0.0);
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    if (! ready (p, head, fa, sr)) { CHECK (false); return; }
+    p.setMidiPreview (true, false);
+    p.waitForMidiPreview (5000);
+    const auto synthA = expectedSynth (p, false, 120.0);
+    p.applyEdit ([] (NoteList& n) { n[0].pitchShift = 1.0; return true; });
+    p.updateMidiPreview(); // a long render of A in flight
+    p.setStateInformation (stateB.getData(), (int) stateB.getSize());
+    int aAfterDrop = 0, aBefore = 0;
+    double lastA = 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 300; ++i)
+    {
+        const bool dropped = p.getTake() == nullptr || p.getTake()->audio.size() != (size_t) (121.0 * sr);
+        juce::MidiBuffer midi; juce::AudioBuffer<float> buf (1, 512);
+        int blocksA = 0;
+        for (int64_t pos = (int64_t) (0.25 * sr); pos < (int64_t) (0.55 * sr); pos += 512)
+        {
+            buf.clear(); head.playing = true; head.pos = pos;
+            p.processBlock (buf, midi);
+            blocksA += playing (buf.getReadPointer (0), 512, synthA, pos);
+        }
+        if (blocksA) lastA = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+        (dropped ? aAfterDrop : aBefore) += blocksA;
+        pump (5);
+        if (p.getTake() != nullptr && p.getTake()->audio.size() < (size_t) (10 * sr) && p.waitForMidiPreview (0) && i > 30) break;
+    }
+    std::printf ("    A synth after restore to B: %d blocks before A was dropped, %d after; last heard %.0f ms after setStateInformation\n", aBefore, aAfterDrop, lastA);
+    CHECK_MSG (aAfterDrop == 0, "the dropped take's synth played %d blocks after the take was dropped", aAfterDrop);
+    p.waitForMidiPreview (5000);
+    settleProc (p, sr);
+    p.waitForMidiPreview (5000);
+    const auto x = play (p, head, 0, (int64_t) p.getTake()->audio.size());
+    CHECK_MSG (std::abs (pitchAt (x, sr, 0.3, 0.6) - 61.0) < 0.1, "restored take B preview plays %.2f", pitchAt (x, sr, 0.3, 0.6));
+    p.setMidiPreview (false, false);
+    p.releaseResources();
+    fa.deleteFile();
+    fb.deleteFile();
+}
+
+TEST ("transfer: restore on a non-message thread right after a recording ends, timer running - restore wins")
+{
+    const double sr = 44100.0;
+    const auto fb = wavOf (five (sr), sr, "trB.wav");
+    const auto stateB = stateOf (fb, 0.0);
+    const auto rec = sing (sr, 1.0, { { 0.1, 0.8, steady (64.0) } });
+    int wrong = 0, runs = 0;
+    for (int rep = 0; rep < 12; ++rep, ++runs)
+    {
+        PlayHead2 head;
+        CantorAudioProcessor p;
+        setupProc (p, head, sr);
+        recordTake (p, head, rec, 0);
+        // the host restores on its own thread while the message thread's timer runs
+        std::thread host ([&] { juce::Thread::sleep (rep % 4); p.setStateInformation (stateB.getData(), (int) stateB.getSize()); });
+        for (int i = 0; i < 10; ++i) pump (2);
+        host.join();
+        settleProc (p, sr);
+        for (int i = 0; i < 10; ++i) pump (20);
+        const bool isB = p.getTake() != nullptr && ! p.getNotes().empty() && std::abs (p.getNotes()[0].originalPitch - 57.0) < 0.5;
+        wrong += ! isB;
+        if (! isB) std::printf ("    rep %d: shown %s\n", rep, p.getTake() ? "the recording" : "nothing");
+        p.releaseResources();
+    }
+    std::printf ("    %d of %d restores lost to the recording\n", wrong, runs);
+    CHECK (wrong == 0);
+    fb.deleteFile();
+}
+
+TEST ("transfer: a recording ending during a restore on another thread - consistent state; a recording after a restore is shown")
+{
+    const double sr = 44100.0;
+    const auto fb = wavOf (five (sr), sr, "trC.wav");
+    const auto stateB = stateOf (fb, 0.0);
+    const auto rec = sing (sr, 1.0, { { 0.1, 0.8, steady (64.0) } });
+    int inconsistent = 0, recShown = 0;
+    for (int rep = 0; rep < 10; ++rep)
+    {
+        PlayHead2 head;
+        CantorAudioProcessor p;
+        setupProc (p, head, sr);
+        // the recording's last blocks and the restore race on two threads
+        std::thread audio ([&] { recordTake (p, head, rec, 0); });
+        std::thread host ([&] { juce::Thread::sleep (rep % 3); p.setStateInformation (stateB.getData(), (int) stateB.getSize()); });
+        audio.join();
+        host.join();
+        settleProc (p, sr);
+        for (int i = 0; i < 15; ++i) pump (20);
+        juce::MemoryBlock mb;
+        p.getStateInformation (mb);
+        const auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        const auto* t = p.getTake();
+        const bool ok = t != nullptr && ! p.getNotes().empty() && xml != nullptr && xml->getStringAttribute ("takeFile") == t->file.getFullPathName();
+        inconsistent += ! ok;
+        recShown += t != nullptr && ! p.getNotes().empty() && std::abs (p.getNotes()[0].originalPitch - 64.0) < 0.5;
+        p.releaseResources();
+    }
+    std::printf ("    recording ending during restore: %d of 10 showed the recording, %d inconsistent\n", recShown, inconsistent);
+    CHECK (inconsistent == 0);
+
+    // a recording made after a restore is shown
+    PlayHead2 head;
+    CantorAudioProcessor p;
+    setupProc (p, head, sr);
+    p.setStateInformation (stateB.getData(), (int) stateB.getSize());
+    settleProc (p, sr);
+    recordTake (p, head, rec, (int64_t) (3.0 * sr));
+    for (int i = 0; i < 200 && ! (p.getTake() && p.getTake()->timelineStart == (int64_t) (3.0 * sr) && ! p.getNotes().empty()); ++i) pump (20);
+    CHECK_MSG (p.getTake() && p.getTake()->timelineStart == (int64_t) (3.0 * sr) && ! p.getNotes().empty() && std::abs (p.getNotes()[0].originalPitch - 64.0) < 0.5,
+               "recording after restore not shown (timelineStart %lld)", p.getTake() ? (long long) p.getTake()->timelineStart : -1LL);
+    p.releaseResources();
+    fb.deleteFile();
+}
+
+// =========================================================================================
 // Defect reproductions (run with "defect"; registered disabled in CTest)
 // =========================================================================================
-TEST ("defect: Hear MIDI with the editor closed - rate change leaves a stale preview (old rate, wrong pitch/position)")
+TEST ("fixed (QA S4b): Hear MIDI with the editor closed - rate change leaves a stale preview (old rate, wrong pitch/position)")
 {
     const double sr = 44100.0;
     const auto f = wavOf (five (sr), sr, "hear6.wav");
@@ -1294,7 +1661,7 @@ TEST ("defect: Hear MIDI with the editor closed - rate change leaves a stale pre
     f.deleteFile();
 }
 
-TEST ("defect: Hear MIDI with the editor closed - a new take keeps playing the old take's synth")
+TEST ("fixed (QA S4b): Hear MIDI with the editor closed - a new take keeps playing the old take's synth")
 {
     const double sr = 44100.0;
     const auto f = wavOf (five (sr), sr, "hear7.wav");

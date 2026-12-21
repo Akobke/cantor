@@ -92,6 +92,9 @@ private:
     void timerCallback() override;
     /** Hands a recording that has ended to the engine; true if there was one. Any thread. */
     bool flushEndedCapture();
+    /** Makes "take the ended recording + number it" and "number a load/restore" atomic with respect
+        to each other (recursive: the load/restore holds it while flushing). */
+    juce::CriticalSection orderLock;
     void notesChanged();
 
     TakeEngine engine;
