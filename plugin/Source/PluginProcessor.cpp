@@ -390,6 +390,7 @@ void CantorAudioProcessor::setTransferArmed (bool armed)
 
     if (armed)
     {
+        flushEndedCapture(); // a recording that ended moments ago must not end the new one at the next tick
         captureOverflow.store (false);
         previewPlaying.store (false);
         engine.beginCapture();
@@ -398,6 +399,10 @@ void CantorAudioProcessor::setTransferArmed (bool armed)
     {
         capturing.store (false);
         captureEnded.store (true);
+    }
+    else
+    {
+        engine.cancelCapture();
     }
     transferArmed.store (armed);
     sendChangeMessage();

@@ -213,3 +213,29 @@ add_test(NAME qa_midi COMMAND qa_midi)
 set_tests_properties(qa_midi PROPERTIES TIMEOUT 600 PROCESSORS 2)  # its stress tests run an audio thread + renders; counted as 2 CPUs so ctest -j does not starve timing-sensitive tests
 add_test(NAME qa_midi_defects COMMAND qa_midi defect)
 set_tests_properties(qa_midi_defects PROPERTIES TIMEOUT 600)
+
+# QA, Sprint 5: live pitch while recording (BL-344) and MIDI bend range (BL-353). Core tracker + plugin capture/editor.
+# qa_live_defects: reproductions of open defects, fail until fixed: disabled.
+juce_add_console_app(qa_live PRODUCT_NAME "qa_live")
+juce_generate_juce_header(qa_live)
+target_sources(qa_live PRIVATE
+    tests/qa_live.cpp
+    plugin/Source/PluginProcessor.cpp
+    plugin/Source/PluginEditor.cpp
+    plugin/Source/TakeEngine.cpp
+    plugin/Source/NoteEditor.cpp)
+target_include_directories(qa_live PRIVATE tests plugin/Source)
+target_compile_definitions(qa_live PRIVATE
+    ${CANTOR_JUCE_DEFINITIONS}
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    JucePlugin_Name="Cantor")
+target_link_libraries(qa_live PRIVATE
+    cantor_core
+    juce::juce_audio_utils
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+add_test(NAME qa_live COMMAND qa_live)
+set_tests_properties(qa_live PROPERTIES TIMEOUT 900 PROCESSORS 2)  # recording tests pace a worker + message loop
+add_test(NAME qa_live_defects COMMAND qa_live defect)
+set_tests_properties(qa_live_defects PROPERTIES DISABLED TRUE TIMEOUT 900)

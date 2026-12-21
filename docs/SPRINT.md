@@ -202,3 +202,9 @@ no longer plays ~60 ms after a restore); ended-recording flush and load/restore 
 Dev notes: `cantor_cli live <files>` compares live with offline per clip; `cantor_cli hash <files>`
 hashes the full analysis (refactor guard). Tests: LivePitchTests (6), "ui: live pitch while Transfer
 records" (with snapshots), "integration: MIDI bend range". ctest 24/24.
+
+QA on 1455140: accept (no P0–P2); qa_live (13 tests) + qa_live_defects added. Fixed P3s: the live view
+is reset when Transfer is armed (no flash of the previous recording's line); pitch outside every
+live note is drawn faint (breath / speech noise the analysis will drop; corpus "live-only voiced"
+was 79 % on speech, 99 % on a breath swell); disarming without playing restores the previous status;
+re-arming right after a stop no longer cuts the new recording short. Backlogged: BL-354, BL-355.

@@ -64,6 +64,8 @@ public:
 
     // ---- message thread ------------------------------------------------------
     void beginCapture();
+    /** Armed but nothing was recorded (disarmed before the host played): back to the previous status. */
+    void cancelCapture();
     /** Brings `view` up to date with the recording in progress (or the last one); copies only what
         is new when `view` already holds this recording. False when nothing changed. Any thread. */
     bool updateLiveCapture (LiveCapture& view) const;
@@ -123,6 +125,7 @@ private:
     mutable std::mutex liveLock;
     LiveCapture live;      // guarded by liveLock
     uint64_t liveSerial = 0;  // guarded by liveLock
+    juce::String statusBeforeCapture; // message thread
     void feedLive (const float* samples, size_t count);
 
     // Jobs (message thread -> worker).

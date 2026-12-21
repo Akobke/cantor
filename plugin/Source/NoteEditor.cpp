@@ -235,23 +235,42 @@ void NoteEditor::paintLive (juce::Graphics& g)
     // Pitch: final frames solid, the provisional tail lighter (it may still change).
     const size_t total = live.finalFrames.size() + live.provisionalFrames.size();
     const auto first = (size_t) std::max (0.0, xToTime (keyboardWidth) / hopSeconds - 1.0);
-    for (const bool provisional : { false, true })
+    // Final pitch outside every live note is faint: the analysis drops unclear sounds (breath, noisy
+    // speech), so only the pitch inside notes is what the take will have. The open note and anything
+    // after the last note are still being decided and drawn as provisional.
+    std::vector<uint8_t> inNote (live.finalFrames.size(), 0);
+    int64_t decidedUntil = 0;
+    for (const auto& n : live.notes)
     {
+        for (auto f = std::max<int64_t> (0, n.startFrame); f < n.endFrame && f < (int64_t) inNote.size(); ++f)
+            inNote[(size_t) f] = 1;
+        if (! n.open)
+            decidedUntil = std::max (decidedUntil, n.endFrame);
+    }
+    enum Style { clear, unclear, provisional };
+    auto midiAt = [&] (size_t i) { return i < live.finalFrames.size() ? live.finalFrames[i] : live.provisionalFrames[i - live.finalFrames.size()]; };
+    auto styleOf = [&] (size_t i)
+    {
+        if (i >= live.finalFrames.size() || (! inNote[i] && (int64_t) i >= decidedUntil))
+            return provisional;
+        return inNote[i] ? clear : unclear;
+    };
+    for (const Style style : { unclear, clear, provisional })
+    {
+        // Each segment (i - 1 -> i) takes the style of frame i, so the line is continuous.
         juce::Path path;
         bool drawing = false;
-        for (size_t i = first; i < total; ++i)
+        for (size_t i = std::max<size_t> (first, 1); i < total; ++i)
         {
-            const bool isFinal = i < live.finalFrames.size();
-            const float midi = isFinal ? live.finalFrames[i] : live.provisionalFrames[i - live.finalFrames.size()];
-            // The provisional path starts at the last final frame so the line is continuous.
-            if (provisional ? (i + 1 < live.finalFrames.size()) : ! isFinal) { drawing = false; continue; }
-            if (midi <= 0.0f) { drawing = false; continue; }
-            const juce::Point<float> p (timeToX ((double) i * hopSeconds), midiToY (midi));
-            if (drawing) path.lineTo (p); else path.startNewSubPath (p);
+            const float a = midiAt (i - 1), b = midiAt (i);
+            if (a <= 0.0f || b <= 0.0f || styleOf (i) != style) { drawing = false; continue; }
+            if (! drawing)
+                path.startNewSubPath (timeToX ((double) (i - 1) * hopSeconds), midiToY (a));
+            path.lineTo (timeToX ((double) i * hopSeconds), midiToY (b));
             drawing = true;
         }
-        g.setColour (provisional ? Palette::editedCurve.withAlpha (0.55f) : Palette::editedCurve);
-        g.strokePath (path, juce::PathStrokeType (provisional ? 1.2f : 1.8f));
+        g.setColour (style == clear ? Palette::editedCurve : style == unclear ? Palette::originalCurve.withAlpha (0.25f) : Palette::editedCurve.withAlpha (0.55f));
+        g.strokePath (path, juce::PathStrokeType (style == clear ? 1.8f : 1.2f));
     }
 
     const float nowX = timeToX ((double) live.samples / live.sampleRate);

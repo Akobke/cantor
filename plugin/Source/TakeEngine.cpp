@@ -149,10 +149,25 @@ void TakeEngine::beginCapture()
     {
         std::lock_guard<std::mutex> l (captureLock);
         captureFifo.reset();
-        ++captureEpoch; // the worker drops anything left of an earlier recording before draining this one
+        const auto epoch = ++captureEpoch; // the worker drops anything left of an earlier recording before draining this one
+        // The live view starts empty now, not at the worker's next drain (it may be busy for a while).
+        const std::lock_guard<std::mutex> v (liveLock);
+        live = {};
+        live.recording = epoch;
+        live.sampleRate = sampleRate.load();
+        live.hop = std::max (1, (int) std::lround (cantor::PitchDetector::Params().hopSeconds * live.sampleRate));
+        live.version = ++liveSerial;
     }
     capturing.store (true);
+    statusBeforeCapture = getStatus();
     setStatus ("Transfer: recording...");
+}
+
+void TakeEngine::cancelCapture()
+{
+    capturing.store (false);
+    if (getStatus() == "Transfer: recording...")
+        setStatus (statusBeforeCapture);
 }
 
 void TakeEngine::finishCapture (int64_t timelineStart, uint64_t generation)

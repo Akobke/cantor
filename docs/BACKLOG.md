@@ -202,6 +202,8 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-351 | Creative mode: melodic variations, harmonies, chord suggestions from the melody | P3 | L | todo | 342,283 |
 | BL-352 | Standalone Hum-to-MIDI app mode (mic input, export) | P2 | M | todo | 344 |
 | BL-353 | Bend range choice for MIDI export (2 / 12 / 24 st): with 2 st, 0.4–5.7 % of bends on the corpus clip at scoops/slides wider than 2 st (QA design note) | P2 | S | review | 340 |
+| BL-354 | Re-arm Transfer within ~33 ms of the host stopping loses the earlier recording (FIFO reset at arm before the worker drained it); the new recording is kept whole since Sprint 5. Keep both by draining the ended recording up to the arm boundary (QA S5, repro `qa_live defect`) | P3 | M | todo | 344 |
+| BL-355 | Sample-rate change during a Transfer recording keeps only part of it, labelled at the new rate, and the live view stays at the old rate (hosts normally stop first; QA S5) | P3 | S | todo | 344 |
 
 ## E18 Professional workflow (§13.9) — M6
 | ID | Story | Pri | Size | Status | Deps |
