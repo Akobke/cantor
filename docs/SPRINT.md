@@ -270,3 +270,14 @@ Goal: the edited vocal can be saved as an audio file without bouncing in the DAW
   close too; short temp names (long valid names work); "Song v1.2" saves as "Song v1.2.wav" (MIDI too); a folder at the
   destination says so. Open: BL-362 (timeline position in the WAV). qa_export (23 tests, QA) in CTest.
 - BL-047 accepted (PM).
+
+## Sprint 8 (2026-12-22) - Audit fixes
+Goal: every finding of the code and sound audit fixed and guarded by a test. See D-015.
+- Sound: stereo kept; no clicks on edits, Hear MIDI, preview or take edges; imports on time and alias-free; pure shifted
+  notes; top end kept; no flutter in stretched noise; offline renders wait for the edits.
+- Safety: failed saves are shown, retried and embedded in the project; Transfer is one state; closing cancels work and
+  writes pending recordings (BL-075, BL-357).
+- Projects: analyses saved (BL-016); recordings can travel inside the project or be located; old ones can be cleaned up.
+- Cost: idle workers sleep; the playhead redraws two strips; edits share unchanged audio.
+- Practice: Release by default, sanitizer builds, pluginval and auval in CI.
+- Not part of it: BL-360 (whistles shifted down 7 st or more sound at the wrong pitch) is still open.

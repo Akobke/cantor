@@ -1377,7 +1377,7 @@ TEST ("thread: destroying the processor while a long preview render runs")
     g.deleteFile();
 }
 
-TEST ("thread: rapid toggling and mode flips while playing - every block is the vocal or the current synth")
+TEST ("thread: rapid toggling and mode flips while playing - every block is the vocal, the current synth or a fade between them")
 {
     const double sr = 44100.0;
     const auto f = wavOf (five (sr), sr, "toggle.wav");
@@ -1401,7 +1401,14 @@ TEST ("thread: rapid toggling and mode flips while playing - every block is the 
             const float* x = buf.getReadPointer (0);
             const bool isVocal = std::equal (x, x + 512, vocal.begin() + pos);
             const bool isSynth = std::equal (x, x + 512, faithful.begin() + pos) || std::equal (x, x + 512, musical.begin() + pos);
-            if (! isVocal && ! isSynth) ++bad;
+            // or a crossfade between two of them: every sample lies between the lowest and highest source
+            bool isFade = true;
+            for (int i = 0; i < 512 && isFade; ++i)
+            {
+                const auto [lo, hi] = std::minmax ({ vocal[(size_t) (pos + i)], faithful[(size_t) (pos + i)], musical[(size_t) (pos + i)] });
+                isFade = x[i] >= lo - 1e-6f && x[i] <= hi + 1e-6f;
+            }
+            if (! isVocal && ! isSynth && ! isFade) ++bad;
             synthBlocks += isSynth && ! isVocal;
             ++blocks;
             pos = (pos + 512) % (len / 512 * 512 - 512);

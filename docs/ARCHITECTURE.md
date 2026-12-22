@@ -18,7 +18,7 @@
 
 ## Processing pipeline
 ```
-source audio (mono, fs) ─► PitchDetector ─► PitchTrack ─► NoteSegmenter ─► Notes
+source audio (mix, fs)   ─► PitchDetector ─► PitchTrack ─► NoteSegmenter ─► Notes
                                │                                         │ user edits
                                └────────► PitchMarks                      ▼
                                                │                     EditModel
@@ -38,12 +38,15 @@ targets are natural. Unvoiced segments (consonants, breaths) are passed through 
 the original rate, preserving transients. Formant *shifting* (M6) is grain resampling.
 
 ## Threading model
-- **Audio thread**: in capture mode copies input into a preallocated ring of fixed-size
-  chunks (no allocation); in playback mode reads the published `RenderedTake` at the host's
-  timeline position. Never locks, allocates or does I/O.
+- **Audio thread**: in capture mode copies both input channels into a preallocated ring (no allocation);
+  in playback mode reads the published `RenderedTake` at the host's timeline position. A new render, the MIDI
+  preview or preview start/stop crossfades from the previous one (8 ms), and the take blends with the input over
+  5 ms at its ends. Never locks, allocates or does I/O. Exception: an offline render waits for the worker.
 - **Worker thread** (`TakeEngine`): consumes captured chunks into the source buffer, runs
-  analysis, renders on edit (debounced). Publishes a new immutable `RenderedTake` via
-  `std::atomic<RenderedTake*>`; retired takes are freed on the worker after a grace period.
+  analysis, renders on edit (debounced). Publishes a new immutable `RenderedTake` through
+  `Published<T>`: the audio thread holds what it plays in slots, and the worker frees only what no slot holds.
+  A render shares every unchanged 32k-sample block with the one before. The worker sleeps unless recording or
+  given a job; analysis and rendering are cancelled when the plug-in closes, so it is never killed.
 - **Message thread**: UI and edit model. Edits are applied to the model, then a render job
   is requested with a copy of the note list.
 

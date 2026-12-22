@@ -147,6 +147,27 @@ std::vector<float> expectedRender (const TakeData& t, const cantor::NoteList& no
     return cantor::render (t.audio.data(), (int64_t) t.audio.size(), t.analysis.track, t.analysis.marks, notes);
 }
 
+/** The mix of the output channels: a stereo take keeps its channels, and their mix is the render of its mix. */
+std::vector<float> mixOf (const std::vector<std::vector<float>>& channels)
+{
+    std::vector<float> mix (channels[0].size());
+    for (size_t i = 0; i < mix.size(); ++i)
+    {
+        double sum = 0.0;
+        for (const auto& ch : channels) sum += ch[i];
+        mix[i] = (float) (sum / (double) channels.size());
+    }
+    return mix;
+}
+
+/** Playback blends with the input over the first and last 5 ms of a take; everything between is the render. */
+size_t edgeOf (Proc& p) { return (size_t) (0.005 * p.getSampleRate()) + 1; }
+float bodyDiff (Proc& p, const std::vector<float>& played, const std::vector<float>& expected, size_t offset = 0)
+{
+    const auto edge = edgeOf (p);
+    return maxDiff (played, expected, offset + edge, edge, expected.size() - 2 * edge);
+}
+
 /** Pumps the message loop and replays the take region until playback equals `expected`. */
 bool waitForPlayback (Proc& p, FakeHead& head, juce::int64 t0, const std::vector<float>& expected, int timeoutMs = 15000)
 {
@@ -155,9 +176,10 @@ bool waitForPlayback (Proc& p, FakeHead& head, juce::int64 t0, const std::vector
     {
         pump (30);
         const auto out = run (p, head, t0, (juce::int64) expected.size(), silence, makeGen ("2048"));
-        bool ok = true;
-        for (const auto& ch : out)
-            ok = ok && maxDiff (ch, expected) < 1e-6f;
+        bool ok = bodyDiff (p, mixOf (out), expected) < 2e-6f;
+        if (p.getTake() != nullptr && ! p.getTake()->isStereo())
+            for (const auto& ch : out)
+                ok = ok && bodyDiff (p, ch, expected) < 1e-6f;
         if (ok)
             return true;
     }
@@ -276,10 +298,10 @@ void fullWorkflow (double sr, int channels, const juce::String& genKind)
                 outside = std::max (outside, std::abs (out[(size_t) ch][(size_t) i] - marker (ch, t0 - pre + i)));
                 outside = std::max (outside, std::abs (out[(size_t) ch][(size_t) (pre + len + i)] - marker (ch, t0 + len + i)));
             }
-            inside = std::max (inside, maxDiff (out[(size_t) ch], identity, (size_t) pre, 0, (size_t) len));
         }
+        inside = bodyDiff (p, mixOf (out), identity, (size_t) pre);
         CHECK_MSG (outside == 0.0f, "%s: pass-through outside take differs by %g", tag.toRawUTF8(), outside);
-        CHECK_MSG (inside < 1e-6f, "%s: in-take playback differs from render by %g", tag.toRawUTF8(), inside);
+        CHECK_MSG (inside < 2e-6f, "%s: in-take playback differs from render by %g", tag.toRawUTF8(), inside);
     }
 
     // Edit: +3 st on the middle note.
@@ -358,8 +380,8 @@ void fullWorkflow (double sr, int channels, const juce::String& genKind)
             CHECK_MSG (close, "%s: restore-before-prepare notes/edits differ", tag.toRawUTF8());
             CHECK_MSG (waitForPlayback (r, h3, t0, expectedRender (*t, r.getNotes())), "%s: restore-before-prepare playback differs", tag.toRawUTF8());
             const auto out = run (r, h3, t0, len, [] (int, juce::int64) { return 0.0f; }, makeGen ("var"));
-            CHECK_MSG (signals::snrDb (edited, out[0]) > 30.0, "%s: restore-before-prepare output vs original edited render SNR %.1f dB",
-                       tag.toRawUTF8(), signals::snrDb (edited, out[0]));
+            CHECK_MSG (signals::snrDb (edited, mixOf (out)) > 30.0, "%s: restore-before-prepare output vs original edited render SNR %.1f dB",
+                       tag.toRawUTF8(), signals::snrDb (edited, mixOf (out)));
         }
     }
 }

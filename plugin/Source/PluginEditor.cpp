@@ -24,6 +24,9 @@ namespace
         o.osxLibrarySubFolder = "Application Support";
         return std::make_unique<juce::PropertiesFile> (o);
     }
+    // "Recording" submenu of the Export menu.
+    enum RecordingItem { keepInProject = 10, locateMissing, showFolder, removeUnused };
+    constexpr int unusedDays = 90;
     constexpr const char* loadFolderKey = "loadFolder";
     constexpr const char* midiFolderKey = "midiFolder";
     constexpr const char* audioFolderKey = "audioFolder";
@@ -111,6 +114,76 @@ void CantorAudioProcessorEditor::exportAudioToChosenFile()
                           });
 }
 
+juce::PopupMenu CantorAudioProcessorEditor::recordingMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem (keepInProject, "Keep the recording inside this project (bigger project file)", true, audioProcessor.isAudioKeptInProject());
+    menu.addItem (locateMissing, "Locate the missing recording...", audioProcessor.isRecordingMissing());
+    menu.addSeparator();
+    menu.addItem (showFolder, "Show the recordings folder");
+    menu.addItem (removeUnused, "Move old unused recordings to the Trash...");
+    return menu;
+}
+
+void CantorAudioProcessorEditor::recordingMenuChosen (int item)
+{
+    if (item == keepInProject)
+    {
+        const bool keep = ! audioProcessor.isAudioKeptInProject();
+        audioProcessor.setKeepAudioInProject (keep);
+        showMessage (keep ? "The recording is saved inside the project from the next save on" : "The recording stays in the recordings folder only");
+    }
+    if (item == locateMissing) locateRecording();
+    if (item == removeUnused) removeUnusedRecordings();
+    if (item == showFolder)
+    {
+        TakeEngine::takesFolder().createDirectory();
+        TakeEngine::takesFolder().revealToUser();
+    }
+}
+
+void CantorAudioProcessorEditor::locateRecording()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Locate the recording this project uses", juce::File(), "*.wav");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              if (fc.getResult().existsAsFile())
+                                  audioProcessor.locateRecording (fc.getResult());
+                          });
+}
+
+void CantorAudioProcessorEditor::removeUnusedRecordings()
+{
+    auto files = TakeEngine::unusedFiles (unusedDays);
+    if (const auto* take = audioProcessor.getTake())
+        files.removeIf ([&] (const juce::File& f) { return f.getFileName().startsWith (take->file.getFileNameWithoutExtension()); });
+    juce::int64 bytes = 0;
+    int recordings = 0;
+    for (const auto& f : files)
+    {
+        bytes += f.getSize();
+        recordings += f.hasFileExtension ("wav") ? 1 : 0;
+    }
+    if (files.isEmpty())
+        return showMessage ("No recordings unused for " + juce::String (unusedDays) + " days");
+
+    const juce::Component::SafePointer<CantorAudioProcessorEditor> safe { this };
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Move old recordings to the Trash?",
+        juce::String (recordings) + " recordings (" + juce::File::descriptionOfSizeInBytes (bytes) + ") have not been opened or saved with a project for "
+            + juce::String (unusedDays) + " days.\n\nA project that still uses one of them will open without its vocal, unless you put the file back.",
+        "Move to Trash", "Cancel", this, juce::ModalCallbackFunction::create ([safe, files] (int result)
+        {
+            if (result == 0)
+                return;
+            int failed = 0;
+            for (const auto& f : files)
+                failed += f.moveToTrash() ? 0 : 1;
+            if (safe != nullptr)
+                safe->showMessage (failed == 0 ? juce::String ("Old recordings moved to the Trash") : juce::String (failed) + " files could not be moved to the Trash");
+        }));
+}
+
 void CantorAudioProcessorEditor::showMessage (const juce::String& text)
 {
     message = text;
@@ -182,6 +255,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
         juce::PopupMenu menu;
         menu.addItem (1, "Audio (WAV)...", audioProcessor.getTake() != nullptr && ! audioProcessor.isExportingAudio());
         menu.addItem (2, "MIDI...", audioProcessor.getTake() != nullptr);
+        menu.addSubMenu ("Recording", recordingMenu());
         const juce::Component::SafePointer<CantorAudioProcessorEditor> safe { this };
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (exportMidiButton),
                             [safe] (int choice)
@@ -189,6 +263,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
                                 if (safe == nullptr) return;
                                 if (choice == 1) safe->exportAudioToChosenFile();
                                 if (choice == 2) safe->exportMidiToChosenFile();
+                                safe->recordingMenuChosen (choice);
                             });
     };
     midiDragHandle = std::make_unique<MidiDragHandle> ([this]
@@ -268,6 +343,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     statusLabel.setColour (juce::Label::textColourId, juce::Colour (0xffb8bcc6));
 
     audioProcessor.addChangeListener (this);
+    setOpaque (true); // paint() covers everything, so the host window behind is never redrawn
     setResizable (true, true);
     setResizeLimits (700, 400, 3000, 2000);
     setSize (1150, 650);
@@ -387,6 +463,8 @@ void CantorAudioProcessorEditor::updateButtons()
         text = "Exporting audio...";
     else if (message.isNotEmpty() && juce::Time::getMillisecondCounter() - messageAt < messageMs)
         text = message;
+    if (const auto warning = audioProcessor.getWarning(); warning.isNotEmpty())
+        text = warning; // a recording that may be lost comes before anything else
     statusLabel.setText (text, juce::dontSendNotification);
 }
 

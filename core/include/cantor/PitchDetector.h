@@ -49,7 +49,7 @@ public:
     PitchDetector() = default;
     explicit PitchDetector (Params p) : params (p) {}
 
-    PitchTrack analyse (const float* samples, int64_t numSamples, double sampleRate) const;
+    PitchTrack analyse (const float* samples, int64_t numSamples, double sampleRate, CancelFlag cancel = nullptr) const;
 
 private:
     Params params;

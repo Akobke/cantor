@@ -50,6 +50,8 @@ private:
     int edgeAt (const cantor::Note&, juce::Point<float>) const;
     int64_t minNoteLength() const;
     void fitView();
+    float playheadX() const;
+    void repaintPlayheadStrip();
     void setSelection (std::set<uint32_t>);
 
     void paintGrid (juce::Graphics&);
@@ -71,7 +73,7 @@ private:
     cantor::TimeMap timeMap;    // source -> output time (curves are drawn where they sound)
 
     bool fitPending = false; // take shown before the component had a size
-    int64_t shownPlayhead = 0;
+    int64_t shownPlayhead = 0; // the playhead is always drawn here, so a partial repaint never leaves an old one behind
     double viewStart = 0.0, viewTop = 72.0;
     double pxPerSecond = 120.0, pxPerSemitone = 14.0;
 

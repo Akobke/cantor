@@ -863,7 +863,10 @@ bool heardMatchesShown (CantorAudioProcessor& p, FakeHead& head, float* diff = n
     for (int waited = 0; waited < 15000 && d >= 1e-6f; waited += 30)
     {
         pump (30);
-        d = maxDiff (playback (p, head, t->timelineStart, (juce::int64) expected.size()), expected);
+        // The first and last 5 ms blend with the input.
+        const auto edge = (ptrdiff_t) (0.005 * t->sampleRate) + 1;
+        const auto heard = playback (p, head, t->timelineStart, (juce::int64) expected.size());
+        d = maxDiff (std::vector<float> (heard.begin() + edge, heard.end() - edge), std::vector<float> (expected.begin() + edge, expected.end() - edge));
     }
     if (diff) *diff = d;
     return d < 1e-6f;

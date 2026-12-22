@@ -44,6 +44,10 @@ private:
     juce::String message;
     juce::uint32 messageAt = 0;
     void exportAudioToChosenFile();
+    juce::PopupMenu recordingMenu();
+    void recordingMenuChosen (int item);
+    void locateRecording();
+    void removeUnusedRecordings();
     std::unique_ptr<juce::Component> midiDragHandle;
     juce::ComboBox keyBox, scaleBox;
     juce::Slider correctStrength, driftSlider, modulationSlider;

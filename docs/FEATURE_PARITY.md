@@ -35,7 +35,7 @@ Last review: Sprint 3 (2026-12-20).
 | Feature | Reference | Status | Tests | Known limitations | Planned | QA |
 |---|---|---|---|---|---|---|
 | Original waveform display | Waveform under blobs | Not Started | — | — | M6 BL-200 | — |
-| Stereo waveforms, mono/stereo layouts | — | Not Started | — | Analysis is mono | M6 BL-202 | — |
+| Stereo waveforms, mono/stereo layouts | — | Implemented (audio); lanes Not Started | qa_audit | Stereo takes keep both channels | M6 BL-202 | Sprint 8 |
 | Waveform opacity / amplitude scale | Display options | Not Started | — | — | M6 BL-201 | — |
 | High-resolution waveform rendering | Zoomed waveform | Not Started | — | — | M6 BL-200 | — |
 | Zoom and scroll | Zoom/scroll | Verified (notes) | EditorUiTests | Not independent H/V gestures (BL-203) | M6 BL-203 | Sprint 1 |

@@ -1,11 +1,21 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "cantor/AnalysisFile.h"
 
 #include <cstring>
 
 namespace
 {
     constexpr int timerHz = 20;
+    constexpr double fadeSeconds = 0.008;      // between two renders of a take, or playing and not
+    constexpr double edgeSeconds = 0.005;      // between the input and the take where the take starts and ends
+    constexpr int offlineWaitMs = 120000;      // longest an offline render waits for an analysis
+
+    /** The file name in a path written on any system. */
+    juce::String fileNameOf (const juce::String& path)
+    {
+        return juce::File::createLegalFileName (path.fromLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("\\", false, false));
+    }
 
     uint64_t bitsOf (double d) { uint64_t u; std::memcpy (&u, &d, sizeof u); return u; }
     double doubleFromBits (uint64_t u) { double d; std::memcpy (&d, &u, sizeof d); return d; }
@@ -77,69 +87,37 @@ CantorAudioProcessor::~CantorAudioProcessor()
 {
     stopTimer();
     // Let every export the user started finish (queued ones too): never lose one or leave a half-written file.
-    for (const auto deadline = juce::Time::getMillisecondCounter() + 120000;
-         exportPool.getNumJobs() > 0 && juce::Time::getMillisecondCounter() < deadline;)
+    // The jobs refer to this object, so there is no giving up on them.
+    while (exportPool.getNumJobs() > 0)
         juce::Thread::sleep (5);
-    exportPool.removeAllJobs (true, 1000);
 }
 
 juce::String CantorAudioProcessor::writeRenderedTake (const TakeData& t, const cantor::NoteList& notes, const juce::File& file)
 {
     const auto& a = t.analysis;
-    const auto audio = cantor::render (t.audio.data(), (int64_t) t.audio.size(), a.track, a.marks, notes);
+    ChannelPair audio;
+    audio.left = cantor::render (t.channel (0).data(), (int64_t) t.channel (0).size(), a.track, a.marks, notes);
+    if (t.isStereo())
+        audio.right = cantor::render (t.right.data(), (int64_t) t.right.size(), a.track, a.marks, notes);
     float peak = 0.0f;
-    for (const float v : audio)
-        peak = std::max (peak, std::abs (v));
-    const int bits = peak > 1.0f ? 32 : 24;
-
-    if (file.isDirectory())
-        return "a folder named " + file.getFileName() + " is in the way";
-    if (! file.getParentDirectory().createDirectory())
-        return "cannot create " + file.getParentDirectory().getFullPathName();
-    // Short, so a long (valid) destination name never makes the temp name too long.
-    const auto temp = file.getSiblingFile (".cantor-" + juce::Uuid().toString().substring (0, 12) + ".tmp");
-    {
-        juce::WavAudioFormat wav;
-        auto stream = temp.createOutputStream();
-        if (stream == nullptr)
-            return "cannot write to " + file.getParentDirectory().getFullPathName();
-        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), t.sampleRate, 1, bits, {}, 0));
-        if (writer == nullptr)
-            return "cannot write a WAV at " + juce::String (t.sampleRate) + " Hz";
-        stream.release(); // owned by the writer now
-        bool ok = true;
-        for (size_t at = 0; ok && at < audio.size(); at += 65536)
-        {
-            const float* chunk[] = { audio.data() + at };
-            ok = writer->writeFromFloatArrays (chunk, 1, (int) std::min<size_t> (65536, audio.size() - at));
-        }
-        if (! ok || ! writer->flush())
-        {
-            writer.reset();
-            temp.deleteFile();
-            return "the disk refused the write (full?)";
-        }
-    }
-    if (! temp.moveFileTo (file))
-    {
-        temp.deleteFile();
-        return "cannot replace " + file.getFileName() + " (open in another program?)";
-    }
-    return {};
+    for (const auto* channel : { &audio.left, &audio.right })
+        for (const float v : *channel)
+            peak = std::max (peak, std::abs (v));
+    return AudioFiles::writeWav (file, audio, t.sampleRate, peak > 1.0f ? 32 : 24);
 }
 
 void CantorAudioProcessor::exportAudio (const juce::File& file, std::function<void (const juce::String&)> done)
 {
-    auto shown = take;
-    if (shown == nullptr)
+    auto exported = take;
+    if (exported == nullptr)
     {
         if (done) done ("no take to export");
         return;
     }
     ++audioExports;
-    exportPool.addJob ([this, shown, n = notes, file, done = std::move (done)]
+    exportPool.addJob ([this, exported, n = notes, file, done = std::move (done)]
     {
-        auto error = writeRenderedTake (*shown, n, file);
+        auto error = writeRenderedTake (*exported, n, file);
         --audioExports;
         juce::MessageManager::callAsync ([done, error] { if (done) done (error); });
     });
@@ -155,8 +133,11 @@ bool CantorAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
 
 void CantorAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    stopVoices();
     engine.prepare (sampleRate);
-    monoScratch.setSize (1, samplesPerBlock, false, false, true);
+    fadeScratch.setSize (2, std::max (64, samplesPerBlock), false, false, true);
+    fadeLength = fadeDone = std::max (1, (int) (fadeSeconds * sampleRate));
+    edgeLength = std::max (1, (int) (edgeSeconds * sampleRate));
 }
 
 void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -188,111 +169,225 @@ void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
 
     // ---- transfer -----------------------------------------------------------
-    if (transferArmed.load())
+    inTransfer.store (true); // before reading `transfer`: see waitForAudioThread
+    auto state = transfer.load();
+    const bool transferring = state != Transfer::idle;
+    if (transferring)
     {
+        // Ends the recording, unless the message thread just did.
+        auto end = [&]
+        {
+            auto expected = Transfer::recording;
+            if (transfer.compare_exchange_strong (expected, Transfer::idle))
+                captureEnded.store (true);
+        };
+
         if (hostPlaying)
         {
-            if (! capturing.load())
+            if (state == Transfer::armed)
             {
-                capturing.store (true);
                 captureStart.store (hostPosition);
                 expectedCapturePosition = hostPosition;
+                if (transfer.compare_exchange_strong (state, Transfer::recording))
+                    state = Transfer::recording;
             }
 
-            if (hostPosition != expectedCapturePosition)
+            if (state == Transfer::recording)
             {
-                // Jump or loop: the take must be contiguous, so end it here.
-                transferArmed.store (false);
-                capturing.store (false);
-                captureEnded.store (true);
-            }
-            else if (numInputs > 0)
-            {
-                // Hosts may send blocks larger than announced: capture in scratch-sized chunks.
-                auto* mono = monoScratch.getWritePointer (0);
-                const int chunkSize = std::max (1, monoScratch.getNumSamples());
-                for (int start = 0; start < numSamples; start += chunkSize)
+                if (hostPosition != expectedCapturePosition)
                 {
-                    const int n = std::min (chunkSize, numSamples - start);
-                    juce::FloatVectorOperations::copy (mono, buffer.getReadPointer (0, start), n);
-                    for (int ch = 1; ch < numInputs; ++ch)
-                        juce::FloatVectorOperations::add (mono, buffer.getReadPointer (ch, start), n);
-                    if (numInputs > 1)
-                        juce::FloatVectorOperations::multiply (mono, 1.0f / (float) numInputs, n);
-
-                    if (! engine.pushCapture (mono, n))
+                    end(); // jump or loop: the take must be contiguous, so it ends here
+                }
+                else if (numInputs > 0)
+                {
+                    if (engine.pushCapture (buffer.getReadPointer (0), numInputs > 1 ? buffer.getReadPointer (1) : nullptr, numSamples))
+                    {
+                        expectedCapturePosition += numSamples;
+                    }
+                    else
                     {
                         // Lost audio would shift everything after it on the timeline: end the take.
                         captureOverflow.store (true);
-                        transferArmed.store (false);
-                        capturing.store (false);
-                        captureEnded.store (true);
-                        break;
+                        end();
                     }
                 }
-                expectedCapturePosition += numSamples;
             }
         }
-        else if (capturing.load())
+        else if (state == Transfer::recording)
         {
-            transferArmed.store (false);
-            capturing.store (false);
-            captureEnded.store (true);
+            end();
         }
-
         playhead.store (hostPosition);
-        return; // pass input through while recording
     }
+    inTransfer.store (false);
 
     // ---- playback -----------------------------------------------------------
-    const bool preview = ! hostPlaying && previewPlaying.load();
-    int64_t position = hostPosition;
-    if (preview)
-        position = previewPosition.load();
+    // An offline render must have the finished edits, not whatever is ready so far: it can wait for them.
+    if (isNonRealtime() && hostPlaying && ! transferring)
+        if (const auto job = engine.jobsPosted(); job != offlineWaits && ! engine.waitUntilUpToDate (offlineWaitMs))
+            offlineWaits = job;
 
+    const bool preview = ! transferring && ! hostPlaying && previewPlaying.load();
+    const int64_t position = preview ? previewPosition.load() : hostPosition;
     if (hostPlaying || preview)
         playhead.store (position);
 
-    // The preview is used only once it belongs to the current take (a rate change or new take
-    // plays the vocal until the preview thread has caught up).
-    const MidiPreviewBuffer* midiRendered = midiPreviewOn.load() ? midiPreview.acquire() : nullptr;
-    if (midiRendered != nullptr && midiRendered->takeSerial != takeSerial.load())
-    {
-        midiPreview.release();
-        midiRendered = nullptr;
-    }
-    const RenderedTake* rendered = midiRendered != nullptr ? midiRendered : engine.acquire();
-    if (rendered != nullptr && (hostPlaying || preview))
-    {
-        const auto& audio = rendered->audio;
-        const int64_t offset = position - rendered->timelineStart;
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const int64_t idx = offset + i;
-            const bool inTake = idx >= 0 && idx < (int64_t) audio.size();
-            if (! inTake && ! preview)
-                continue; // outside the take the host's audio passes through
-
-            const float s = inTake ? audio[(size_t) idx] : 0.0f;
-            for (int ch = 0; ch < numChannels; ++ch)
-                buffer.setSample (ch, i, s);
-        }
-
-        if (preview && offset + numSamples >= (int64_t) audio.size())
-            previewPlaying.store (false);
-    }
-    else if (preview)
-    {
-        buffer.clear();
-    }
-    if (midiRendered != nullptr)
-        midiPreview.release();
-    else
-        engine.release();
+    chooseVoice (hostPlaying || preview, preview, transferring, position); // while recording the input passes through
+    playVoices (buffer);
 
     if (preview)
-        previewPosition.store (position + numSamples);
+    {
+        if (voice.audio != nullptr && voice.position >= voice.audio->timelineStart + voice.audio->length)
+            previewPlaying.store (false);
+        // Unless the user moved it meanwhile.
+        auto expected = position;
+        previewPosition.compare_exchange_strong (expected, position + numSamples);
+    }
+}
+
+void CantorAudioProcessor::stopVoices() noexcept
+{
+    engine.playback.releaseAll();
+    midiPreview.releaseAll();
+    voice = fadingVoice = {};
+    fadeDone = fadeLength;
+}
+
+/** Decides what this block plays, and starts a fade when that differs from what was playing. */
+void CantorAudioProcessor::chooseVoice (bool playing, bool preview, bool useInput, int64_t position) noexcept
+{
+    using Rendered = Published<RenderedTake>;
+    using Midi = Published<MidiPreviewBuffer>;
+    const bool continues = playing == voice.playing && (! playing || (preview == voice.preview && position == voice.position));
+    if (fadeDone < fadeLength && continues)
+        return; // one change at a time: a newer render waits until this fade is over
+
+    Voice next { nullptr, playing, preview, position };
+    if (playing && ! useInput)
+    {
+        // The MIDI preview is used only once it belongs to the current take (a rate change or new take
+        // plays the vocal until the preview thread has caught up).
+        if (midiPreviewOn.load())
+        {
+            const auto* midi = midiPreview.holdLatest (Midi::probe);
+            if (midi != nullptr && midi->takeSerial == takeSerial.load())
+                next.audio = midi;
+            else
+                midiPreview.release (Midi::probe);
+        }
+        if (next.audio == nullptr)
+            next.audio = engine.playback.holdLatest (Rendered::probe);
+    }
+
+    if (continues && next.audio == voice.audio)
+    {
+        engine.playback.release (Rendered::probe);
+        midiPreview.release (Midi::probe);
+        return;
+    }
+
+    // The host's own starts, stops and jumps are immediate, as on every other track.
+    const bool hostBefore = voice.playing && ! voice.preview, hostNow = playing && ! preview;
+    const bool fade = hostBefore || hostNow ? continues : true;
+    if (fade)
+    {
+        engine.playback.move (Rendered::current, Rendered::outgoing);
+        midiPreview.move (Midi::current, Midi::outgoing);
+        fadingVoice = voice;
+        fadeDone = 0;
+    }
+    else
+    {
+        engine.playback.release (Rendered::outgoing);
+        midiPreview.release (Midi::outgoing);
+        fadingVoice = {};
+        fadeDone = fadeLength;
+    }
+    engine.playback.move (Rendered::probe, Rendered::current);
+    midiPreview.move (Midi::probe, Midi::current);
+    voice = next;
+}
+
+/** `buffer` holds the input on entry. */
+void CantorAudioProcessor::playVoices (juce::AudioBuffer<float>& buffer) noexcept
+{
+    const int numSamples = buffer.getNumSamples(), numChannels = std::min (2, buffer.getNumChannels());
+    const int chunk = fadeScratch.getNumSamples();
+    float* out[2] = {};
+    for (int done = 0; done < numSamples && numChannels > 0;)
+    {
+        for (int ch = 0; ch < numChannels; ++ch)
+            out[ch] = buffer.getWritePointer (ch, done);
+        const bool fading = fadeDone < fadeLength && chunk > 0;
+        const int n = fading ? std::min ({ numSamples - done, chunk, fadeLength - fadeDone }) : numSamples - done;
+        if (fading)
+        {
+            float* const* old = fadeScratch.getArrayOfWritePointers();
+            for (int ch = 0; ch < numChannels; ++ch)
+                juce::FloatVectorOperations::copy (old[ch], out[ch], n);
+            addVoice (fadingVoice, old, numChannels, n);
+            fadingVoice.position += n;
+            addVoice (voice, out, numChannels, n);
+            for (int ch = 0; ch < numChannels; ++ch)
+                for (int i = 0; i < n; ++i)
+                    out[ch][i] = old[ch][i] + (out[ch][i] - old[ch][i]) * (float) (fadeDone + i + 1) / (float) fadeLength;
+            fadeDone += n;
+            if (fadeDone >= fadeLength)
+            {
+                engine.playback.release (Published<RenderedTake>::outgoing);
+                midiPreview.release (Published<MidiPreviewBuffer>::outgoing);
+                fadingVoice = {};
+            }
+        }
+        else
+        {
+            addVoice (voice, out, numChannels, n);
+        }
+        voice.position += n;
+        done += n;
+    }
+}
+
+/** Puts a voice's next samples over the input in `channels`. Outside the take the host's audio passes
+    through; the preview, which has no host audio of its own, is silent there. */
+void CantorAudioProcessor::addVoice (const Voice& v, float* const* channels, int numChannels, int numSamples) const noexcept
+{
+    if (! v.playing || (v.audio == nullptr && ! v.preview))
+        return;
+    if (v.preview)
+        for (int ch = 0; ch < numChannels; ++ch)
+            juce::FloatVectorOperations::clear (channels[ch], numSamples);
+    if (v.audio == nullptr)
+        return;
+
+    const auto& a = *v.audio;
+    const int64_t offset = v.position - a.timelineStart; // take sample at channels[..][0]
+    const auto begin = std::clamp<int64_t> (-offset, 0, numSamples), end = std::clamp<int64_t> (a.length - offset, begin, numSamples);
+    const auto edge = std::min<int64_t> (edgeLength, a.length / 2);
+    // [begin, bodyBegin) and [bodyEnd, end) blend with what is there already.
+    const auto bodyBegin = std::clamp<int64_t> (edge - offset, begin, end), bodyEnd = std::clamp<int64_t> (a.length - edge - offset, bodyBegin, end);
+    const bool toMono = numChannels == 1 && a.isStereo();
+    for (int ch = 0; ch < numChannels; ++ch)
+    {
+        auto* out = channels[ch];
+        auto at = [&] (int64_t i) { return toMono ? 0.5f * (a.sample (0, i) + a.sample (1, i)) : a.sample (ch, i); };
+        auto blend = [&] (int64_t from, int64_t to)
+        {
+            for (auto i = from; i < to; ++i)
+            {
+                const auto t = offset + i;
+                const auto gain = (float) (std::min (t, a.length - 1 - t) + 1) / (float) (edge + 1);
+                out[i] += gain * (at (t) - out[i]);
+            }
+        };
+        blend (begin, bodyBegin);
+        if (toMono)
+            for (auto i = bodyBegin; i < bodyEnd; ++i)
+                out[i] = at (offset + i);
+        else if (bodyEnd > bodyBegin)
+            a.copyTo (out + bodyBegin, ch, offset + bodyBegin, bodyEnd - bodyBegin);
+        blend (bodyEnd, end);
+    }
 }
 
 void CantorAudioProcessor::timerCallback()
@@ -373,9 +468,9 @@ void CantorAudioProcessor::timerCallback()
 
 juce::String CantorAudioProcessor::getStatus() const
 {
-    if (capturing.load())
+    if (isCapturing())
         return "Transfer: recording...";
-    if (transferArmed.load())
+    if (isTransferArmed())
         return "Transfer armed: start host playback";
     auto s = engine.getStatus();
     if (captureOverflow.load())
@@ -383,9 +478,17 @@ juce::String CantorAudioProcessor::getStatus() const
     return s;
 }
 
+juce::String CantorAudioProcessor::getWarning() const
+{
+    const auto error = engine.getSaveError();
+    return error.isEmpty() ? juce::String() : "Recording NOT saved: " + error + ". Trying again...";
+}
+
 void CantorAudioProcessor::notesChanged()
 {
     engine.requestRender (notes, take);
+    if (midiPreviewOn.load())
+        updateMidiPreview();
     sendChangeMessage();
 }
 
@@ -460,28 +563,37 @@ void CantorAudioProcessor::setScale (const cantor::Scale& s)
     sendChangeMessage();
 }
 
+void CantorAudioProcessor::waitForAudioThread() const
+{
+    // The audio thread sets `inTransfer` before it reads `transfer`, which has just been changed here: once the
+    // flag is clear, whatever it does next sees the change. The limit is for a host that stalls mid-block.
+    for (int i = 0; inTransfer.load() && i < 200; ++i)
+        juce::Thread::sleep (1);
+}
+
 void CantorAudioProcessor::setTransferArmed (bool armed)
 {
-    if (armed == transferArmed.load())
+    if (armed == isTransferArmed())
         return;
 
     if (armed)
     {
+        waitForAudioThread();
         flushEndedCapture(); // a recording that ended moments ago must not end the new one at the next tick
         captureOverflow.store (false);
         previewPlaying.store (false);
         engine.beginCapture();
-    }
-    else if (capturing.load())
-    {
-        capturing.store (false);
-        captureEnded.store (true);
+        transfer.store (Transfer::armed);
     }
     else
     {
-        engine.cancelCapture();
+        const auto before = transfer.exchange (Transfer::idle);
+        waitForAudioThread();
+        if (before == Transfer::recording)
+            captureEnded.store (true);
+        else if (before == Transfer::armed)
+            engine.cancelCapture();
     }
-    transferArmed.store (armed);
     sendChangeMessage();
 }
 
@@ -527,11 +639,25 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("midiBendRange", midiBendRange.load(), nullptr);
     state.setProperty ("soundSource", getSoundSource() == cantor::SoundSource::whistle ? "whistle" : "voice", nullptr);
     state.setProperty ("midiInstrument", getMidiInstrument() == cantor::MidiInstrument::bass ? "bass" : "asSung", nullptr);
+    state.setProperty ("keepAudio", keepAudio.load(), nullptr);
+
+    // Encoding the recording takes a while: before the lock.
+    std::shared_ptr<const TakeData> shown;
+    {
+        const juce::ScopedLock l (stateLock);
+        if (! restored.isValid())
+            shown = take;
+    }
+    std::shared_ptr<const EmbeddedTake> copy;
+    if (shown != nullptr && (keepAudio.load() || engine.isUnsaved (shown->file))) // not on disk: the project is the only safe place
+        copy = embeddedCopy (*shown);
+
     const juce::ScopedLock l (stateLock);
     if (restored.isValid())
     {
-        for (const char* name : { "takeFile", "timelineStart", "sampleRate" })
-            state.setProperty (name, restored[name], nullptr);
+        for (const char* name : { "takeFile", "timelineStart", "sampleRate", "analysis", "audio", "audioGain", "analysisData" })
+            if (restored.hasProperty (name))
+                state.setProperty (name, restored[name], nullptr);
         state.appendChild (restored.getChildWithName ("Notes").createCopy(), nullptr);
     }
     else if (take != nullptr && take->generation >= restoreGeneration.load())
@@ -539,6 +665,15 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         state.setProperty ("takeFile", take->file.getFullPathName(), nullptr);
         state.setProperty ("timelineStart", (juce::int64) take->timelineStart, nullptr);
         state.setProperty ("sampleRate", take->sampleRate, nullptr);
+        if (take->analysisId.isNotEmpty())
+            state.setProperty ("analysis", take->analysisId, nullptr);
+        if (copy != nullptr && shown == take && ! copy->audio.isEmpty())
+        {
+            state.setProperty ("audio", copy->audio, nullptr);
+            state.setProperty ("audioGain", copy->gain, nullptr);
+            state.setProperty ("analysisData", copy->analysis, nullptr);
+        }
+        TakeEngine::markUsed (take->file);
         state.appendChild (notesToTree (notes), nullptr);
     }
 
@@ -555,12 +690,59 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     const auto state = juce::ValueTree::fromXml (*xml);
     if (! state.hasType ("CantorState") || (int) state["version"] > stateVersion)
         return;
+    restoreState (state);
+}
 
+bool CantorAudioProcessor::isRecordingMissing() const
+{
+    const juce::ScopedLock l (stateLock);
+    return restored.isValid() && ! engine.isBusy() && getStatus().startsWith ("Could not read");
+}
+
+bool CantorAudioProcessor::locateRecording (const juce::File& file)
+{
+    juce::ValueTree state;
+    {
+        const juce::ScopedLock l (stateLock);
+        if (! restored.isValid())
+            return false;
+        state = restored.createCopy();
+    }
+    state.setProperty ("takeFile", file.getFullPathName(), nullptr);
+    restoreState (state);
+    return true;
+}
+
+void CantorAudioProcessor::setKeepAudioInProject (bool keep)
+{
+    if (keepAudio.exchange (keep) != keep)
+        updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
+
+std::shared_ptr<const EmbeddedTake> CantorAudioProcessor::embeddedCopy (const TakeData& t)
+{
+    const juce::ScopedLock l (embedLock);
+    if (embedded == nullptr || embeddedFrom.lock().get() != &t)
+    {
+        auto e = std::make_shared<EmbeddedTake>();
+        e->audio = AudioFiles::encodeFlac (t.isStereo() ? ChannelPair { t.left, t.right } : ChannelPair { t.audio, {} }, t.sampleRate, e->gain);
+        const auto bytes = cantor::saveAnalysis (t.analysis, { t.sampleRate, (int64_t) t.audio.size(), t.source });
+        e->analysis = juce::MemoryBlock (bytes.data(), bytes.size());
+        embedded = e;
+        embeddedFrom = t.shared_from_this();
+    }
+    return embedded;
+}
+
+void CantorAudioProcessor::restoreState (const juce::ValueTree& state)
+{
     setScale ({ (cantor::Scale::Type) juce::jlimit (0, 3, (int) state["scaleType"]), (int) state["scaleRoot"],
                 (uint16_t) (int) state.getProperty ("scaleCustom", 0xfff) });
     setMidiBendRange ((int) state.getProperty ("midiBendRange", 2));
     setSoundSource (state.getProperty ("soundSource", "voice").toString() == "whistle" ? cantor::SoundSource::whistle : cantor::SoundSource::voice);
     setMidiInstrument (state.getProperty ("midiInstrument", "asSung").toString() == "bass" ? cantor::MidiInstrument::bass : cantor::MidiInstrument::asSung);
+
+    keepAudio.store (state.getProperty ("keepAudio", false));
 
     // The restored state replaces whatever was shown or loading, also when it has no take.
     const auto path = state["takeFile"].toString();
@@ -575,10 +757,21 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     engine.clear (generation);
     if (path.isEmpty())
         return;
-    const juce::File file (path); // if it is missing, the engine's status says so
+    // A path from another system is no path here: look for the recording in our own folder. If it is missing
+    // there too, the engine's status says so.
+    const auto file = juce::File::isAbsolutePath (path) ? juce::File (path) : TakeEngine::takesFolder().getChildFile (fileNameOf (path));
+    std::shared_ptr<EmbeddedTake> copy;
+    if (const auto* audio = state["audio"].getBinaryData(); audio != nullptr)
+    {
+        copy = std::make_shared<EmbeddedTake>();
+        copy->audio = *audio;
+        copy->gain = state.getProperty ("audioGain", 1.0);
+        if (const auto* analysis = state["analysisData"].getBinaryData(); analysis != nullptr)
+            copy->analysis = *analysis;
+    }
 
     engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false,
-                     generation, (double) state.getProperty ("sampleRate", 0.0));
+                     generation, (double) state.getProperty ("sampleRate", 0.0), state["analysis"].toString(), copy);
 }
 
 juce::AudioProcessorEditor* CantorAudioProcessor::createEditor()
@@ -618,7 +811,7 @@ class CantorAudioProcessor::MidiPreviewThread : private juce::Thread
 {
 public:
     explicit MidiPreviewThread (Published<MidiPreviewBuffer>& target) : juce::Thread ("Cantor MIDI preview"), out (target) { startThread(); }
-    ~MidiPreviewThread() override { stopThread (4000); }
+    ~MidiPreviewThread() override { stopping.store (true); stopThread (-1); }
 
     struct Request
     {
@@ -651,9 +844,10 @@ private:
                 job.swap (pending);
                 number = requested.load();
             }
+            const bool held = out.collect();
             if (! job)
             {
-                wait (-1);
+                wait (held ? 250 : -1); // a replaced render is freed once the audio thread has faded it out
                 continue;
             }
             std::unique_ptr<MidiPreviewBuffer> next;
@@ -667,7 +861,7 @@ private:
                 next = std::make_unique<MidiPreviewBuffer>();
                 next->timelineStart = t->timelineStart;
                 next->takeSerial = job->takeSerial;
-                next->audio = cantor::renderMidiPreview (midi, t->sampleRate, job->options.offsetSeconds, length);
+                next->setChannel (0, cantor::renderMidiPreview (midi, t->sampleRate, job->options.offsetSeconds, length, &stopping));
             }
             out.publish (std::move (next));
             done.store (number);
@@ -675,6 +869,7 @@ private:
     }
 
     Published<MidiPreviewBuffer>& out;
+    std::atomic<bool> stopping { false };
     std::mutex lock;
     std::optional<Request> pending;
     std::atomic<uint64_t> requested { 0 }, done { 0 };

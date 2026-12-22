@@ -18,7 +18,7 @@ public:
     ~CantorAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
-    void releaseResources() override {}
+    void releaseResources() override { stopVoices(); }
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
@@ -61,8 +61,8 @@ public:
     void setScale (const cantor::Scale&);
 
     void setTransferArmed (bool armed);
-    bool isTransferArmed() const { return transferArmed.load(); }
-    bool isCapturing() const { return capturing.load(); }
+    bool isTransferArmed() const { return transfer.load() != Transfer::idle; }
+    bool isCapturing() const { return transfer.load() == Transfer::recording; }
     /** The live pitch of the recording in progress (BL-344); see TakeEngine::updateLiveCapture. */
     bool updateLiveCapture (LiveCapture& view) const { return engine.updateLiveCapture (view); }
     /** A recording, load or render is being processed on the worker. */
@@ -76,13 +76,23 @@ public:
     int64_t getPlayheadPosition() const { return playhead.load(); }
 
     juce::String getStatus() const;
+    /** Something the user must know about (a recording that is not on disk); shown before anything else. */
+    juce::String getWarning() const;
+
+    /** Keeps a copy of the recording inside the project, so it opens on another computer. Off by default: it
+        makes the project file as large as the (losslessly compressed) recording. Saved with the project. */
+    void setKeepAudioInProject (bool keep);
+    bool isAudioKeptInProject() const { return keepAudio.load(); }
+    /** The project's recording was not found: `file` is it. False when nothing is missing. */
+    bool isRecordingMissing() const;
+    bool locateRecording (const juce::File& file);
 
     /** Hum-to-MIDI (BL-340): the take's edited notes as a Standard MIDI File, at the host tempo, with
         notes placed at their song position (time 0 = song start). Empty without a take. */
     std::vector<uint8_t> exportMidi (bool musical) const;
 
-    /** Export Audio (BL-047): renders the shown take with its notes exactly as playback does and writes a mono WAV
-        of the take (24-bit; 32-bit float if the render peaks above full scale, so nothing clips). Runs on a
+    /** Export Audio (BL-047): renders the shown take with its notes exactly as playback does and writes a WAV
+        of the take (stereo if it is) (24-bit; 32-bit float if the render peaks above full scale, so nothing clips). Runs on a
         background thread; `done` is called on the message thread with an empty string or an error. The file is
         written beside its destination first and moved into place, so a failed export never leaves half a file. */
     void exportAudio (const juce::File& file, std::function<void (const juce::String& error)> done);
@@ -121,6 +131,9 @@ private:
         to each other (recursive: the load/restore holds it while flushing). */
     juce::CriticalSection orderLock;
     void notesChanged();
+    void restoreState (const juce::ValueTree& state);
+    /** The take as it is kept inside the project; encoded once per take. */
+    std::shared_ptr<const EmbeddedTake> embeddedCopy (const TakeData& t);
 
     TakeEngine engine;
     /** The synth render of one take's notes; played only while it belongs to the current take. */
@@ -167,11 +180,21 @@ private:
     std::atomic<uint64_t> lastGeneration { 0 }, restoreGeneration { 0 };
     juce::CriticalSection stateLock; // guards `restored`, and writes to `take` and `notes` (saving may run on any thread)
     juce::ValueTree restored;
+    std::atomic<bool> keepAudio { false };
+    juce::CriticalSection embedLock; // guards the two below
+    std::shared_ptr<const EmbeddedTake> embedded;
+    std::weak_ptr<const TakeData> embeddedFrom;
 
     std::atomic<uint32_t> packedScale { 0xfff << 8 }; // type | root << 4 | custom mask << 8; hosts may restore state off the message thread
 
     // Audio <-> message thread flags.
-    std::atomic<bool> transferArmed { false }, capturing { false }, captureEnded { false }, captureOverflow { false };
+    // Armed / recording is one value, so neither thread ever sees half of a change. While `inTransfer` is set the
+    // audio thread is working on a recording; the message thread waits for it (a block at most) before it
+    // finishes that recording or starts another.
+    enum class Transfer { idle, armed, recording };
+    std::atomic<Transfer> transfer { Transfer::idle };
+    std::atomic<bool> inTransfer { false }, captureEnded { false }, captureOverflow { false };
+    void waitForAudioThread() const;
     std::atomic<int64_t> captureStart { 0 };
     std::atomic<bool> previewPlaying { false };
     std::atomic<double> hostBpm { 120.0 };
@@ -180,7 +203,23 @@ private:
 
     // Audio thread only.
     int64_t expectedCapturePosition = 0;
-    juce::AudioBuffer<float> monoScratch;
+    uint64_t offlineWaits = 0; // offline waits that timed out: not repeated for every block
+
+    /** What is being played. A change crossfades from one voice to the next, so it never clicks. */
+    struct Voice
+    {
+        const RenderedTake* audio = nullptr; // null: the input
+        bool playing = false, preview = false;
+        int64_t position = 0;                // timeline position of the next block
+    };
+    Voice voice, fadingVoice;
+    int fadeDone = 0, fadeLength = 0; // samples; fading while fadeDone < fadeLength
+    int edgeLength = 1;               // samples faded between the input and the take at the take's ends
+    juce::AudioBuffer<float> fadeScratch;
+    void chooseVoice (bool playing, bool preview, bool useInput, int64_t position) noexcept;
+    void playVoices (juce::AudioBuffer<float>& buffer) noexcept;
+    void addVoice (const Voice& v, float* const* channels, int numChannels, int numSamples) const noexcept;
+    void stopVoices() noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CantorAudioProcessor)
 };

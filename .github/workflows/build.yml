@@ -83,6 +83,29 @@ jobs:
         if: env.RUN_TESTS == 'true'
         run: ctest --test-dir build --output-on-failure -j3
 
+      # The checks hosts make: parameters, states, threads, block sizes, bus layouts, opening the editor.
+      - name: pluginval
+        shell: bash
+        run: |
+          set -e
+          mkdir -p pluginval && cd pluginval
+          curl -fsSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_${{ matrix.name }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -y pluginval.zip > /dev/null
+            ./pluginval.exe --strictness-level 8 --validate-in-process --timeout-ms 300000 --validate "$(cygpath -w "$PWD/../build/Cantor_artefacts/Release/VST3/Cantor.vst3")"
+          else
+            unzip -q pluginval.zip
+            ./pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --timeout-ms 300000 --validate "$PWD/../build/Cantor_artefacts/Release/VST3/Cantor.vst3"
+          fi
+
+      - name: auval
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Cantor_artefacts/Release/AU/Cantor.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Cnt1 Hapy
+
       - name: Upload plugins
         uses: actions/upload-artifact@v4
         with:
@@ -92,3 +115,35 @@ jobs:
             build/Cantor_artefacts/Release/AU
             build/Cantor_artefacts/Release/Standalone
           if-no-files-found: error
+
+  # Memory errors, undefined behaviour and data races in the DSP and the plug-in (built without the plug-in formats).
+  sanitize:
+    name: Sanitizers (${{ matrix.name }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: address
+            flags: address;undefined
+          - name: thread
+            flags: thread
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: sanitize-${{ matrix.name }}
+          max-size: 1G
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCANTOR_COPY_PLUGIN=OFF "-DCANTOR_SANITIZE=${{ matrix.flags }}" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build --target cantor_tests qa_audit --parallel
+      - name: Test
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ./build/cantor_tests
+          ./build/qa_audit

@@ -19,7 +19,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-013 | Onset detection from energy/spectral flux for repeated same-pitch notes | P1 | M | done | 011 |
 | BL-014 | Vibrato & drift detection per note (rate, depth, drift curve) | P1 | M | done | 011 |
 | BL-015 | Sibilant/breath classification (unvoiced region types) | P2 | M | todo | 010 |
-| BL-016 | Analysis caching next to take WAV | P2 | S | todo | 040 |
+| BL-016 | Analysis caching next to take WAV | P2 | S | review | 040 |
 | BL-017 | Real-vocal test corpus + accuracy benchmark | P0 | M | sprint | 010 |
 
 ## E2 Note editing UI
@@ -82,7 +82,7 @@ Priority: P0 (MVP critical) … P3. Size: S/M/L.
 | BL-048 | Multiple takes per instance (append transfers) | P1 | M | todo | 040 |
 | BL-070 | ARA2 integration (JUCE ARA wrapper) — needs ARA SDK, ARA-capable DAW for testing | P1 | L | todo | 070r |
 | BL-073 | DAW compatibility matrix (Live, Reaper, Logic, Studio One, Cubase) | P1 | M | todo | 046 |
-| BL-075 | Cancellable analysis/render so plugin removal never force-kills the worker (QA D9) | P2 | S | todo | 070r |
+| BL-075 | Cancellable analysis/render so plugin removal never force-kills the worker (QA D9) | P2 | S | review | 070r |
 | BL-076 | Lossless double precision for note state; host without timeInSamples (QA D10) | P3 | S | todo | 046 |
 | BL-078 | Deep pitch-down (≤ −12 st) leaves short silent windows on speech | P2 | M | done | 041 |
 | BL-079 | Edit made during a rate conversion may be overwritten by converted notes (QA, by review) | P3 | S | done | 046 |
@@ -118,7 +118,7 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 |---|---|---|---|---|---|
 | BL-200 | Waveform layer under the notes: multi-resolution peak cache, shared time axis with the note editor | P1 | M | todo | 020 |
 | BL-201 | Waveform opacity, amplitude scale, layer visibility (waveform / notes / pitch curve) | P2 | S | todo | 200 |
-| BL-202 | Stereo: keep channels, show L/R lanes or mono sum; analysis on the sum (pitch editing stays mono) | P2 | M | todo | 200 |
+| BL-202 | Stereo: channels kept and edited together (done, Sprint 8); still to do: show L/R lanes | P2 | M | todo | 200 |
 | BL-203 | Independent horizontal/vertical zoom with keyboard + trackpad; zoom to selection | P1 | S | todo | 020 |
 | BL-204 | Ruler with bars/beats from host tempo and time signature, alongside seconds | P1 | M | todo | 062 |
 | BL-205 | Loop and selection regions (time range), synced to host loop where the host exposes it | P2 | M | todo | 204 |
@@ -210,7 +210,7 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-354 | Re-arm Transfer within ~33 ms of the host stopping loses the earlier recording (FIFO reset at arm before the worker drained it); the new recording is kept whole since Sprint 5. Keep both by draining the ended recording up to the arm boundary (QA S5, repro `qa_live defect`) | P3 | M | done | 344 |
 | BL-355 | Sample-rate change during a Transfer recording keeps only part of it, labelled at the new rate, and the live view stays at the old rate (hosts normally stop first; QA S5) | P3 | S | todo | 344 |
 | BL-356 | Live view: octave jumps inside a speech note draw solid far from the note box (box at the median); draw frames > 6 st from the note faint (QA S5, cosmetic) | P3 | S | todo | 344 |
-| BL-357 | Closing/removing the plug-in within seconds of a Transfer stop while the worker is busy: ~TakeEngine stops the thread without running the pending finish, so that recording is not written to disk (QA S5, pre-existing) | P3 | S | todo | 344 |
+| BL-357 | Closing/removing the plug-in within seconds of a Transfer stop while the worker is busy: ~TakeEngine stops the thread without running the pending finish, so that recording is not written to disk (QA S5, pre-existing) | P3 | S | review | 344 |
 
 ## E18 Professional workflow (§13.9) — M6
 | ID | Story | Pri | Size | Status | Deps |

@@ -11,6 +11,17 @@
 
 namespace cantor_test
 {
+/** Built with a sanitizer: everything runs several times slower, so speed limits do not apply. */
+#if defined (__has_feature)
+ #if __has_feature (address_sanitizer) || __has_feature (thread_sanitizer)
+inline constexpr bool sanitized = true;
+ #else
+inline constexpr bool sanitized = false;
+ #endif
+#else
+inline constexpr bool sanitized = false;
+#endif
+
 struct Case { const char* name; std::function<void()> fn; };
 
 inline std::vector<Case>& registry() { static std::vector<Case> r; return r; }

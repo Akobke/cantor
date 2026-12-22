@@ -6,7 +6,8 @@
 namespace cantor
 {
 
-std::vector<float> renderMidiPreview (const std::vector<MidiNote>& notes, double sampleRate, double fromSeconds, int64_t length)
+std::vector<float> renderMidiPreview (const std::vector<MidiNote>& notes, double sampleRate, double fromSeconds, int64_t length,
+                                      CancelFlag cancel)
 {
     std::vector<float> out ((size_t) std::max<int64_t> (0, length), 0.0f);
     constexpr double attack = 0.005, release = 0.03;
@@ -15,6 +16,8 @@ std::vector<float> renderMidiPreview (const std::vector<MidiNote>& notes, double
 
     for (const auto& n : notes)
     {
+        if (isCancelled (cancel))
+            return out;
         const auto first = std::max<int64_t> (0, (int64_t) std::floor ((n.start - fromSeconds) * sampleRate));
         const auto last = std::min<int64_t> (length, (int64_t) std::ceil ((n.end + release - fromSeconds) * sampleRate));
         const double gain = 0.25 * std::pow (n.velocity / 127.0, 2.0);

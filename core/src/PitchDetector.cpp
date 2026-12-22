@@ -123,7 +123,7 @@ namespace
     }
 }
 
-PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, double sampleRate) const
+PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, double sampleRate, CancelFlag cancel) const
 {
     PitchTrack track;
     track.sampleRate = sampleRate;
@@ -139,6 +139,8 @@ PitchTrack PitchDetector::analyse (const float* samples, int64_t numSamples, dou
 
     for (size_t fi = 0; fi < numFrames; ++fi)
     {
+        if (isCancelled (cancel))
+            return {};
         const int64_t start = (int64_t) fi * track.hop - frameLen / 2;
         for (int i = 0; i < frameLen; ++i)
         {

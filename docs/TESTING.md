@@ -14,6 +14,11 @@ CI: `.github/workflows/build.yml` builds and tests on macOS (universal) and Wind
 Run: `cmake --build build && ctest --test-dir build -j8 --output-on-failure` (~30 s; the integration
 suite is split into sixteen shards, each with a private takes folder: tests never touch the user's takes). AU check: `auval -v aufx Cnt1 Hapy`.
 
+Audit guards (Sprint 8): `tests/QualityTests.cpp` (tone purity, top end, noise, rate conversion, analysis files) and
+`qa_audit` (stereo, clicks, offline renders, failed saves, Transfer, projects on other computers, closing, idle cost).
+CI also runs pluginval (strictness 8) on both platforms, `auval` on macOS, and `cantor_tests` + `qa_audit` built with
+AddressSanitizer + UBSan and with ThreadSanitizer; locally: `cmake -B build-asan "-DCANTOR_SANITIZE=address;undefined"`.
+
 ## Synthetic signals (`tests/Signals.h`)
 Additive harmonic "voice" following any f0 curve with a fixed vowel-like spectral envelope
 (formants ~700/1220/2600 Hz), noise, and measurements (SNR, RMS, max step, cepstral envelope).

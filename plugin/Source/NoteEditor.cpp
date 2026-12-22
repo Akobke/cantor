@@ -27,6 +27,7 @@ namespace
 NoteEditor::NoteEditor (CantorAudioProcessor& p) : processor (p)
 {
     setWantsKeyboardFocus (true);
+    setOpaque (true);
     refresh();
 }
 
@@ -103,8 +104,20 @@ void NoteEditor::updatePlayhead()
     const auto position = processor.getPlayheadPosition();
     if (position == shownPlayhead)
         return;
+    repaintPlayheadStrip(); // where it was,
     shownPlayhead = position;
-    repaint();
+    repaintPlayheadStrip(); // and where it is now: not the whole view
+}
+
+float NoteEditor::playheadX() const
+{
+    return shownTake != nullptr ? timeToX (sampleToSeconds (shownPlayhead - shownTake->timelineStart)) : -1.0f;
+}
+
+void NoteEditor::repaintPlayheadStrip()
+{
+    if (const float x = playheadX(); x > keyboardWidth - 2.0f && x < (float) getWidth() + 2.0f)
+        repaint ((int) x - 1, (int) rulerHeight, 3, getHeight() - (int) rulerHeight);
 }
 
 void NoteEditor::resized()
@@ -311,9 +324,8 @@ void NoteEditor::paint (juce::Graphics& g)
         paintNotes (g);
         paintCurves (g);
 
-        const double playSeconds = sampleToSeconds (processor.getPlayheadPosition() - shownTake->timelineStart);
         g.setColour (Palette::playhead);
-        g.drawVerticalLine ((int) timeToX (playSeconds), rulerHeight, (float) getHeight());
+        g.drawVerticalLine ((int) playheadX(), rulerHeight, (float) getHeight());
         g.restoreState();
     }
     else
@@ -350,7 +362,9 @@ void NoteEditor::paintGrid (juce::Graphics& g)
 void NoteEditor::paintCurves (juce::Graphics& g)
 {
     const auto& track = shownTake->analysis.track;
-    const double t0 = xToTime (keyboardWidth), t1 = xToTime ((float) getWidth());
+    // Only what is being redrawn (a thin strip while the playhead moves).
+    const auto clip = g.getClipBounds().toFloat().expanded (3.0f, 0.0f);
+    const double t0 = xToTime (std::max (keyboardWidth, clip.getX())), t1 = xToTime (std::min ((float) getWidth(), clip.getRight()));
     // Frames are in source time; the view shows output time.
     const double s0 = timeMap.sourceAt (t0 * track.sampleRate), s1 = timeMap.sourceAt (t1 * track.sampleRate);
     const auto first = (size_t) std::max (0.0, s0 / track.hop - 1);
@@ -379,7 +393,7 @@ void NoteEditor::paintNotes (juce::Graphics& g)
     for (const auto& n : processor.getNotes())
     {
         const auto r = noteBounds (n);
-        if (r.getRight() < keyboardWidth || r.getX() > (float) getWidth())
+        if (r.getRight() < keyboardWidth || r.getX() > (float) getWidth() || ! g.clipRegionIntersects (r.expanded (2.0f).getSmallestIntegerContainer()))
             continue;
 
         const bool selected = selection.count (n.id) > 0;
@@ -485,7 +499,7 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
     {
         const auto seconds = std::max (0.0, xToTime (e.position.x));
         processor.setPreviewPosition (shownTake->timelineStart + (int64_t) (seconds * shownTake->sampleRate));
-        repaint();
+        updatePlayhead();
         return;
     }
 

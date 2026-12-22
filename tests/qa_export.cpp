@@ -871,9 +871,9 @@ TEST ("menu: Export... button; items with no take, with a take, and while an aud
     for (int i = 0; i < 3000 && ! r->called; ++i) pump (10);
     if (! none.empty())
     {
-        CHECK (none.size() == 2 && ! none[0].second && ! none[1].second);
-        CHECK (with.size() == 2 && with[0].first.startsWith ("Audio") && with[0].second && with[1].first.startsWith ("MIDI") && with[1].second);
-        if (wasRunning) CHECK (during.size() == 2 && ! during[0].second && during[1].second);
+        CHECK (none.size() == 3 && ! none[0].second && ! none[1].second);
+        CHECK (with.size() == 3 && with[2].first.startsWith ("Recording") && with[0].first.startsWith ("Audio") && with[0].second && with[1].first.startsWith ("MIDI") && with[1].second);
+        if (wasRunning) CHECK (during.size() == 3 && ! during[0].second && during[1].second);
     }
     else
         std::printf ("    (popup menu not readable headless: item states verified by code reading only)\n");

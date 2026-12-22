@@ -1,0 +1,3 @@
+# Undefined-behaviour checks skip third-party code (JUCE and its FLAC trip a few harmless ones).
+[undefined]
+src:*/juce-src/*

@@ -6,12 +6,27 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Without a build type CMake compiles with no optimisation at all, far too slow for this DSP.
+get_property(CANTOR_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if (NOT CANTOR_MULTI_CONFIG AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 if (APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
 option(CANTOR_BUILD_PLUGIN "Build the JUCE plugin and CLI (fetches JUCE)" ON)
 option(CANTOR_COPY_PLUGIN "Install the plugin into the user's plugin folders after each build" ON)
+
+# Memory and thread checking for the tests: -DCANTOR_SANITIZE=address;undefined or thread.
+set(CANTOR_SANITIZE "" CACHE STRING "Sanitizers to build everything with (clang)")
+if (CANTOR_SANITIZE)
+    string(REPLACE ";" "," CANTOR_SANITIZE_LIST "${CANTOR_SANITIZE}")
+    add_compile_options(-fsanitize=${CANTOR_SANITIZE_LIST} -fno-omit-frame-pointer -g
+        "-fsanitize-ignorelist=${CMAKE_CURRENT_SOURCE_DIR}/cmake/sanitizer-ignore.txt")
+    add_link_options(-fsanitize=${CANTOR_SANITIZE_LIST})
+endif()
 
 if (MSVC)
     add_compile_definitions(_USE_MATH_DEFINES NOMINMAX)
@@ -26,6 +41,8 @@ add_library(cantor_core STATIC
     core/src/NoteSegmenter.cpp
     core/src/PitchCurve.cpp
     core/src/Resynth.cpp
+    core/src/Interpolation.cpp
+    core/src/AnalysisFile.cpp
     core/src/MidiExport.cpp
     core/src/MidiPreview.cpp
     core/src/LivePitch.cpp)
@@ -42,6 +59,7 @@ add_executable(cantor_tests
     tests/TimingTests.cpp
     tests/MidiTests.cpp
     tests/WhistleTests.cpp
+    tests/QualityTests.cpp
     tests/LivePitchTests.cpp)
 target_link_libraries(cantor_tests PRIVATE cantor_core)
 target_include_directories(cantor_tests PRIVATE tests)
@@ -86,6 +104,7 @@ target_sources(Cantor PRIVATE
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginEditor.cpp
     plugin/Source/TakeEngine.cpp
+    plugin/Source/AudioFiles.cpp
     plugin/Source/NoteEditor.cpp)
 
 target_compile_definitions(Cantor PUBLIC ${CANTOR_JUCE_DEFINITIONS})
@@ -116,6 +135,7 @@ add_library(cantor_plugin_testable STATIC
     plugin/Source/PluginProcessor.cpp
     plugin/Source/PluginEditor.cpp
     plugin/Source/TakeEngine.cpp
+    plugin/Source/AudioFiles.cpp
     plugin/Source/NoteEditor.cpp)
 target_include_directories(cantor_plugin_testable PUBLIC tests/support plugin/Source)
 target_compile_definitions(cantor_plugin_testable PUBLIC
@@ -178,6 +198,14 @@ add_test(NAME qa_detection COMMAND qa_detection)
 set_tests_properties(qa_detection PROPERTIES TIMEOUT 600)
 add_test(NAME qa_detection_defects COMMAND qa_detection defect)
 set_tests_properties(qa_detection_defects PROPERTIES TIMEOUT 600)
+
+# Audit (Sprint 8): one guard per finding: stereo, clicks, rate conversion, offline renders, failed saves, the
+# Transfer state, projects on other computers, closing mid-analysis, idle cost. The DSP ones are in cantor_tests.
+add_executable(qa_audit tests/qa_audit.cpp)
+target_include_directories(qa_audit PRIVATE tests)
+target_link_libraries(qa_audit PRIVATE cantor_plugin_testable)
+add_test(NAME qa_audit COMMAND qa_audit)
+set_tests_properties(qa_audit PROPERTIES TIMEOUT 600 PROCESSORS 2)
 
 # QA, Sprint 4 Hum-to-MIDI export (D-012): strict SMF reader + juce::MidiFile, core and plugin export.
 # qa_midi_defects: reproductions of open defects (Hear MIDI: dropped take's synth after a restore), fail until fixed: disabled.

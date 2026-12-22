@@ -111,3 +111,18 @@ Whistles (F5-C8) sit above the voice detector's 1100 Hz ceiling, and widening th
 on sung takes. So the range is chosen per project: Voice (60-1100 Hz, unchanged and bit-identical) or Whistle
 (350-4200 Hz). Changing it re-analyses the shown take and replaces its notes (they belong to the old pitch track),
 clearing undo. The MIDI export keeps the whistled pitch (as sung); Hum-to-Bass works on whistles as on voice.
+
+## D-015 Audit fixes (Sprint 8, 2026-12-22)
+- **Pitch marks are fractions of a sample** (1/1024 grid, so sums of spacings stay exact and unedited grains still copy).
+  Rounding them jittered every period: shifted steady tones had a noise floor 12-52 dB down, now 64-86 dB. Peak snapping
+  became a 5 % pull per period, which stops drift without jitter. Grains are read with one 32-tap windowed sinc each.
+- **Stretched unvoiced audio** keeps its level: crossfade gain follows how alike the two grains are. Consonants are still
+  stretched with their note, not kept at their original length.
+- **Stereo**: analysis and marks come from the mix (or the louder channel when the two cancel), and every channel is
+  rendered with the same marks, so the image is kept. Identical channels stay mono.
+- **Own rate converter** (`cantor::resample`): zero delay, band-limited. JUCE's interpolator was 100 input samples late and aliased.
+- **Saved analyses**: `<take>.<id>.analysis` in the recordings folder; the project stores the id. Later detector changes do
+  not alter existing projects at the rate they were saved at. A project opened at another rate is analysed again.
+- **Recordings stay outside the project by default** (small project files); "Keep the recording inside this project" embeds
+  FLAC + analysis. A recording that could not be written to disk is always embedded. Nothing is deleted automatically: the
+  user can move recordings unused for 90 days to the Trash.

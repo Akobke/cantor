@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -36,7 +37,13 @@ struct PitchTrack
 /** Pitch-synchronous analysis epochs. One per period in voiced regions. */
 struct PitchMarks
 {
-    std::vector<int64_t> positions; // sorted source sample positions
+    /** Sorted source positions in samples, on a 1/1024 sample grid: rounding them to whole samples
+        would jitter every period of an edited note, and the grid keeps sums of their spacings exact. */
+    std::vector<double> positions;
 };
+
+/** Long operations stop soon after this becomes true and return something unusable; null = never. */
+using CancelFlag = const std::atomic<bool>*;
+inline bool isCancelled (CancelFlag f) { return f != nullptr && f->load (std::memory_order_relaxed); }
 
 } // namespace cantor

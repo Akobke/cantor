@@ -159,7 +159,7 @@ TEST ("live pitch: a long take streams fast enough with bounded state")
     feed (live, x, [] { return 512; });
     const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
     std::printf ("    %.0f s take streamed in %.2f s (%.0fx realtime), %zu notes\n", seconds, took, seconds / took, live.notes().size());
-    CHECK_MSG (seconds / took > 20.0, "only %.1fx realtime", seconds / took);
+    CHECK_MSG (seconds / took > (cantor_test::sanitized ? 1.0 : 20.0), "only %.1fx realtime", seconds / took);
     CHECK_MSG (live.notes().size() >= 115 && live.notes().size() <= 121, "%zu notes (want 120)", live.notes().size());
     CHECK (live.provisionalFrames().size() < 40);
 }
