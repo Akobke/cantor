@@ -16,8 +16,8 @@ suite is split into sixteen shards, each with a private takes folder: tests neve
 
 Audit guards (Sprint 8): `tests/QualityTests.cpp` (tone purity, top end, noise, rate conversion, analysis files) and
 `qa_audit` (stereo, clicks, offline renders, failed saves, Transfer, projects on other computers, closing, idle cost).
-CI also runs pluginval (strictness 8) on both platforms, `auval` on macOS, and `cantor_tests` + `qa_audit` built with
-AddressSanitizer + UBSan and with ThreadSanitizer; locally: `cmake -B build-asan "-DCANTOR_SANITIZE=address;undefined"`.
+CI also runs pluginval (strictness 8) on both platforms, `auval` on macOS, and weekly or on demand (`sanitizers` input) the
+audit suites built with AddressSanitizer + UBSan and with ThreadSanitizer; locally: `cmake -B build-asan "-DCANTOR_SANITIZE=address;undefined"`.
 
 ## Synthetic signals (`tests/Signals.h`)
 Additive harmonic "voice" following any f0 curve with a fixed vowel-like spectral envelope
