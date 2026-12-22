@@ -214,6 +214,11 @@ target_include_directories(qa_audit2 PRIVATE tests)
 target_link_libraries(qa_audit2 PRIVATE cantor_plugin_testable)
 add_test(NAME qa_audit2 COMMAND qa_audit2)
 set_tests_properties(qa_audit2 PROPERTIES TIMEOUT 600 PROCESSORS 2)
+add_executable(qa_audit3 tests/qa_audit3.cpp) # includes qa_audit2.cpp for its helpers; runs only its own cases
+target_include_directories(qa_audit3 PRIVATE tests)
+target_link_libraries(qa_audit3 PRIVATE cantor_plugin_testable)
+add_test(NAME qa_audit3 COMMAND qa_audit3)
+set_tests_properties(qa_audit3 PROPERTIES TIMEOUT 600 PROCESSORS 2)
 
 # QA, Sprint 4 Hum-to-MIDI export (D-012): strict SMF reader + juce::MidiFile, core and plugin export.
 # qa_midi_defects: reproductions of open defects (Hear MIDI: dropped take's synth after a restore), fail until fixed: disabled.

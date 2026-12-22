@@ -627,6 +627,16 @@ void CantorAudioProcessorEditor::changeListenerCallback (juce::ChangeBroadcaster
     updateButtons();
 }
 
+bool CantorAudioProcessorEditor::keyPressed (const juce::KeyPress& key)
+{
+    // A value being typed keeps its keys, also those the text box has no use for (redo at the end of its history).
+    for (auto* slider : { &correctStrength, &driftSlider, &modulationSlider })
+        for (auto* child : slider->getChildren())
+            if (auto* box = dynamic_cast<juce::Label*> (child); box != nullptr && box->isBeingEdited())
+                return false;
+    return noteEditor.keyPressed (key);
+}
+
 void CantorAudioProcessorEditor::timerCallback()
 {
     // Playhead and transport state change on the audio thread.

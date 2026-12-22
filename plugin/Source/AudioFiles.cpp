@@ -36,15 +36,32 @@ namespace
     }
 }
 
-ChannelPair AudioFiles::read (const juce::File& file, double& sampleRateOut)
+ChannelPair AudioFiles::read (const juce::File& file, double& sampleRateOut, bool* cutOff)
 {
+    if (cutOff != nullptr)
+        *cutOff = false;
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
         return {};
     sampleRateOut = reader->sampleRate;
-    return readAll (*reader);
+    auto audio = readAll (*reader);
+
+    // A half-copied WAV or AIFF still announces its full length, and the reader makes something up for the rest.
+    const auto name = reader->getFormatName();
+    const auto frame = (juce::int64) reader->numChannels * reader->bitsPerSample / 8;
+    if ((name.containsIgnoreCase ("wav") || name.containsIgnoreCase ("aiff")) && frame > 0
+        && file.getSize() < reader->lengthInSamples * frame)
+    {
+        const auto there = (size_t) std::max<juce::int64> (0, (file.getSize() - 128) / frame); // 128: room for the headers
+        for (auto* channel : { &audio.left, &audio.right })
+            if (channel->size() > there)
+                std::fill (channel->begin() + (ptrdiff_t) there, channel->end(), 0.0f);
+        if (cutOff != nullptr)
+            *cutOff = true;
+    }
+    return audio;
 }
 
 juce::String AudioFiles::writeWav (const juce::File& file, const ChannelPair& audio, double sampleRate, int bits)

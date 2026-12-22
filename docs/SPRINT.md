@@ -297,3 +297,8 @@ Goal: the editor looks like the user's reference picture (docs/images/editor.png
   filled up at the last moment was reported as saved; the embedded copy was ignored beside a damaged file; Fit stopped at
   90 s; full repaints were slow (whole 4-minute song: 325 ms, now 29); buttons took the keyboard from the notes. All fixed,
   with QA's 27 probes kept as `qa_audit2`. Left as it is: an offline render's wait for an analysis cannot be cancelled.
+- QA round 2 (reject, 2 P2 + 5 P3, all fixed): a rate change ends a running recording (it used to mix rates in one take, also
+  before Sprint 8); a cut-off WAV is noticed, replaced by the copy in the project or reported; edits survive a rate change
+  that goes there and back, and never land on freshly detected notes; no extra files when a damaged project is reopened;
+  notes of the other sound source are dropped while a recording is missing; keys typed in a value box stay there.
+  Probes kept as `qa_audit3`.

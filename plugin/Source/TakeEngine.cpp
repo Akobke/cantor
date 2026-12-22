@@ -116,10 +116,12 @@ juce::File TakeEngine::takesFolder()
 void TakeEngine::prepare (double newSampleRate)
 {
     // The audio thread is stopped during prepareToPlay, so the ring can be resized here.
-    const bool changed = std::abs (sampleRate.exchange (newSampleRate) - newSampleRate) > 1e-6 && prepared.load();
-    prepared.store (true);
+    bool changed = false;
     {
         std::lock_guard<std::mutex> l (captureLock);
+        drainLocked (true); // what is in the ring was recorded at the old rate
+        changed = std::abs (sampleRate.exchange (newSampleRate) - newSampleRate) > 1e-6 && prepared.load();
+        prepared.store (true);
         const int size = (int) (captureRingSeconds * newSampleRate);
         if ((int) captureRing.size() != size)
         {
@@ -321,6 +323,7 @@ void TakeEngine::run()
             renderedTake.reset();
             lastNotes.clear();
             playback.publish (nullptr);
+            setDamagedFile ({});
             {
                 std::lock_guard<std::mutex> l (resultLock);
                 if (result && result->ownsFile)
@@ -335,8 +338,8 @@ void TakeEngine::run()
         const auto finishCapture = [&]
         {
             sourceGeneration = job.captureGeneration;
-            ChannelPair audio;
-            std::vector<ChannelPair> orphans;
+            Recording audio;
+            std::vector<Recording> orphans;
             {
                 std::lock_guard<std::mutex> l (captureLock);
                 if (! endedAudio.empty() && endedEpoch < job.captureEpoch)
@@ -369,9 +372,18 @@ void TakeEngine::run()
             }
             else if (! audio.empty())
             {
+                setDamagedFile ({});
                 audio.dropIdenticalRight();
                 auto file = takesFolder().getChildFile (juce::Uuid().toString() + ".wav");
-                setSource (std::move (audio), sampleRate.load(), *job.finishCaptureAt, file, std::nullopt, true, {}, true);
+                const double rate = sampleRate.load();
+                auto start = *job.finishCaptureAt;
+                ChannelPair channels = std::move (audio);
+                if (std::abs (audio.rate - rate) > 1e-6) // the host changed its rate, which ended the recording
+                {
+                    channels = resampled (channels, audio.rate, rate);
+                    start = (int64_t) std::llround ((double) start * rate / audio.rate);
+                }
+                setSource (std::move (channels), rate, start, file, std::nullopt, true, {}, true);
             }
             else
             {
@@ -386,19 +398,33 @@ void TakeEngine::run()
             if (! job.loadFile->existsAsFile()) // same recording, different user folder
                 if (const auto here = takesFolder().getChildFile (job.loadFile->getFileName()); here.existsAsFile())
                     job.loadFile = here;
-            auto audio = AudioFiles::read (*job.loadFile, fileRate);
-            if (audio.empty() && job.loadEmbedded != nullptr)
+            bool cutOff = false;
+            auto audio = AudioFiles::read (*job.loadFile, fileRate, &cutOff);
+            if ((audio.empty() || cutOff) && job.loadEmbedded != nullptr)
             {
                 // The project came from elsewhere, or its file is damaged: put the recording it carries into this
                 // computer's folder (beside a damaged file, never over it).
-                audio = AudioFiles::decodeFlac (*job.loadEmbedded, fileRate);
-                if (! audio.empty())
+                double keptRate = 0.0;
+                if (auto kept = AudioFiles::decodeFlac (*job.loadEmbedded, keptRate); ! kept.empty())
                 {
-                    const auto here = takesFolder().getChildFile (job.loadFile->getFileName());
-                    job.loadFile = here.exists() ? takesFolder().getChildFile (juce::Uuid().toString() + ".wav") : here;
-                    save (*job.loadFile, audio, fileRate);
+                    auto here = takesFolder().getChildFile (job.loadFile->getFileName());
+                    if (here.exists())
+                    {
+                        // Named after what is in it, so opening the project again finds it instead of adding another.
+                        const auto* bytes = static_cast<const uint8_t*> (job.loadEmbedded->audio.getData());
+                        here = takesFolder().getChildFile (juce::String (cantor::analysisId ({ bytes, bytes + job.loadEmbedded->audio.getSize() })) + ".wav");
+                    }
+                    double thereRate = 0.0;
+                    bool thereCutOff = false;
+                    if (const auto there = AudioFiles::read (here, thereRate, &thereCutOff); thereCutOff || there.size() != kept.size())
+                        save (here, kept, keptRate);
+                    job.loadFile = here;
+                    audio = std::move (kept);
+                    fileRate = keptRate;
+                    cutOff = false;
                 }
             }
+            setDamagedFile (cutOff ? job.loadFile->getFileName() : juce::String());
             if (! audio.empty())
                 markUsed (*job.loadFile, job.loadAnalysis);
             if (audio.empty())
@@ -439,8 +465,9 @@ void TakeEngine::run()
             reanalyse();
 
         // An edit made on the same take before it was converted to this rate.
+        // (Not if its notes were detected afresh since: the edit was to notes that are gone.)
         if (job.render && take != nullptr && job.renderTake != nullptr && job.renderTake != take && job.renderTake->id == take->id
-            && job.renderTake->source == take->source && std::abs (job.renderTake->sampleRate - take->sampleRate) > 1e-6)
+            && job.renderTake->noteSet == take->noteSet)
         {
             job.render = scaleNotes (std::move (*job.render), take->sampleRate / job.renderTake->sampleRate);
             job.renderTake = take;
@@ -518,14 +545,16 @@ void TakeEngine::drainCapture()
 
 void TakeEngine::drainLocked (bool feed)
 {
-    if (const auto epoch = captureEpoch.load(); epoch != drainedEpoch)
+    const double rate = sampleRate.load();
+    if (const auto epoch = captureEpoch.load(); epoch != drainedEpoch
+                                               || (captureBuffer.empty() && liveTracker != nullptr && std::abs (liveTracker->getSampleRate() - rate) > 1e-6))
     {
         // A new recording: whatever is left belongs to one that was replaced before it was taken.
         drainedEpoch = epoch;
         captureBuffer.clear();
         cantor::LivePitchTracker::Params liveParams;
         liveParams.detector = cantor::PitchDetector::paramsFor (getSoundSource());
-        liveTracker = std::make_unique<cantor::LivePitchTracker> (sampleRate.load(), liveParams);
+        liveTracker = std::make_unique<cantor::LivePitchTracker> (rate, liveParams);
         const std::lock_guard<std::mutex> v (liveLock);
         live = {};
         live.recording = epoch;
@@ -539,6 +568,8 @@ void TakeEngine::drainLocked (bool feed)
 
     const auto scope = captureFifo.read (ready);
     const auto before = captureBuffer.size();
+    if (before == 0)
+        captureBuffer.rate = rate; // stays right to the end: a rate change ends the recording
     for (const auto& [ring, to] : { std::pair { &captureRing, &captureBuffer.left }, std::pair { &captureRingRight, &captureBuffer.right } })
     {
         to->insert (to->end(), ring->data() + scope.startIndex1, ring->data() + scope.startIndex1 + scope.blockSize1);
@@ -613,6 +644,7 @@ void TakeEngine::setSource (ChannelPair audio, double rate, int64_t timelineStar
     if (convertedFrom)
         data->id = *convertedFrom;
     data->generation = sourceGeneration;
+    data->noteSet = convertedFrom && notes && take != nullptr ? take->noteSet : ++lastNoteSet;
     data->source = jobSource;
     if (audio.isStereo())
     {
@@ -724,13 +756,13 @@ void TakeEngine::save (const juce::File& file, const ChannelPair& audio, double 
     saveError = error;
 }
 
-void TakeEngine::saveNew (const ChannelPair& audio)
+void TakeEngine::saveNew (const Recording& audio)
 {
     if (audio.empty())
         return;
-    auto copy = audio;
+    ChannelPair copy = audio;
     copy.dropIdenticalRight();
-    save (takesFolder().getChildFile (juce::Uuid().toString() + ".wav"), copy, sampleRate.load());
+    save (takesFolder().getChildFile (juce::Uuid().toString() + ".wav"), copy, audio.rate);
 }
 
 void TakeEngine::retrySaving()
@@ -756,6 +788,18 @@ juce::String TakeEngine::getSaveError() const
 {
     std::lock_guard<std::mutex> l (unsavedLock);
     return unsaved.empty() ? juce::String() : saveError;
+}
+
+juce::String TakeEngine::getDamagedFile() const
+{
+    std::lock_guard<std::mutex> l (unsavedLock);
+    return damagedFile;
+}
+
+void TakeEngine::setDamagedFile (const juce::String& name)
+{
+    std::lock_guard<std::mutex> l (unsavedLock);
+    damagedFile = name;
 }
 
 bool TakeEngine::isUnsaved (const juce::File& file) const

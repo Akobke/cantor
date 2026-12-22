@@ -16,8 +16,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    /** Keys that no control uses go to the notes, wherever the focus is. */
-    bool keyPressed (const juce::KeyPress& key) override { return noteEditor.keyPressed (key); }
+    /** Keys that no control uses go to the notes, unless a value is being typed. */
+    bool keyPressed (const juce::KeyPress& key) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int, int) override;

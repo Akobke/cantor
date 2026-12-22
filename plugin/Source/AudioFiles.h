@@ -32,8 +32,9 @@ struct EmbeddedTake
 
 namespace AudioFiles
 {
-    /** Reads a mono or stereo file as it is; more channels are mixed to mono. Empty when unreadable. */
-    ChannelPair read (const juce::File& file, double& sampleRateOut);
+    /** Reads a mono or stereo file as it is; more channels are mixed to mono. Empty when unreadable.
+        `cutOff` tells that an uncompressed file ends before the audio it announces; the rest is silent. */
+    ChannelPair read (const juce::File& file, double& sampleRateOut, bool* cutOff = nullptr);
 
     /** Writes a WAV beside its destination and moves it into place, so a failed write never leaves half a
         file or damages an existing one. What was

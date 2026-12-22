@@ -134,6 +134,16 @@ bool CantorAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
 void CantorAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     stopVoices();
+    // A recording has one sample rate: a change ends it here, with everything up to now.
+    if (std::abs (engine.getRate() - sampleRate) > 1e-6)
+    {
+        auto expected = Transfer::recording;
+        if (transfer.compare_exchange_strong (expected, Transfer::idle))
+        {
+            captureEnded.store (true);
+            flushEndedCapture(); // before the new rate: its position is in samples of the old one
+        }
+    }
     engine.prepare (sampleRate);
     fadeScratch.setSize (2, std::max (64, samplesPerBlock), false, false, true);
     fadeLength = fadeDone = std::max (1, (int) (fadeSeconds * sampleRate));
@@ -484,7 +494,10 @@ juce::String CantorAudioProcessor::getStatus() const
 juce::String CantorAudioProcessor::getWarning() const
 {
     const auto error = engine.getSaveError();
-    return error.isEmpty() ? juce::String() : "Recording NOT saved: " + error + ". Trying again...";
+    if (error.isNotEmpty())
+        return "Recording NOT saved: " + error + ". Trying again...";
+    const auto damaged = engine.getDamagedFile();
+    return damaged.isEmpty() ? juce::String() : "Part of the recording is missing: " + damaged + " is cut off";
 }
 
 void CantorAudioProcessor::notesChanged()
@@ -666,7 +679,8 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         for (const char* name : { "takeFile", "timelineStart", "sampleRate", "analysis", "audio", "audioGain", "audioLength", "analysisData" })
             if (restored.hasProperty (name))
                 state.setProperty (name, restored[name], nullptr);
-        state.appendChild (restored.getChildWithName ("Notes").createCopy(), nullptr);
+        if (const auto saved = restored.getChildWithName ("Notes"); saved.isValid())
+            state.appendChild (saved.createCopy(), nullptr);
     }
     else if (take != nullptr && take->generation >= restoreGeneration.load())
     {
@@ -701,6 +715,18 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     if (! state.hasType ("CantorState") || (int) state["version"] > stateVersion)
         return;
     restoreState (state);
+}
+
+void CantorAudioProcessor::setSoundSource (cantor::SoundSource s)
+{
+    if (s != getSoundSource())
+    {
+        // Saved notes waiting for their recording belong to the old source's pitch.
+        const juce::ScopedLock l (stateLock);
+        if (restored.isValid())
+            restored.removeChild (restored.getChildWithName ("Notes"), nullptr);
+    }
+    engine.setSoundSource (s);
 }
 
 bool CantorAudioProcessor::isRecordingMissing() const
@@ -783,7 +809,8 @@ void CantorAudioProcessor::restoreState (const juce::ValueTree& state)
             copy->analysis = *analysis;
     }
 
-    engine.loadFile (file, (juce::int64) state["timelineStart"], notesFromTree (state.getChildWithName ("Notes")), false,
+    const auto savedNotes = state.getChildWithName ("Notes"); // none: they are detected
+    engine.loadFile (file, (juce::int64) state["timelineStart"], savedNotes.isValid() ? std::optional (notesFromTree (savedNotes)) : std::nullopt, false,
                      generation, (double) state.getProperty ("sampleRate", 0.0), state["analysis"].toString(), copy);
 }
 

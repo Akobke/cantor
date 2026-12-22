@@ -208,7 +208,7 @@ measurable acceptance test before it enters a sprint. Feature-level status lives
 | BL-352 | Standalone Hum-to-MIDI app mode (mic input, export) | P2 | M | todo | 344 |
 | BL-353 | Bend range choice for MIDI export (2 / 12 / 24 st): with 2 st, 0.4–5.7 % of bends on the corpus clip at scoops/slides wider than 2 st (QA design note) | P2 | S | done | 340 |
 | BL-354 | Re-arm Transfer within ~33 ms of the host stopping loses the earlier recording (FIFO reset at arm before the worker drained it); the new recording is kept whole since Sprint 5. Keep both by draining the ended recording up to the arm boundary (QA S5, repro `qa_live defect`) | P3 | M | done | 344 |
-| BL-355 | Sample-rate change during a Transfer recording keeps only part of it, labelled at the new rate, and the live view stays at the old rate (hosts normally stop first; QA S5) | P3 | S | todo | 344 |
+| BL-355 | Sample-rate change during a Transfer recording keeps only part of it, labelled at the new rate, and the live view stays at the old rate (hosts normally stop first; QA S5) | P3 | S | review | 344 |
 | BL-356 | Live view: octave jumps inside a speech note draw solid far from the note box (box at the median); draw frames > 6 st from the note faint (QA S5, cosmetic) | P3 | S | todo | 344 |
 | BL-357 | Closing/removing the plug-in within seconds of a Transfer stop while the worker is busy: ~TakeEngine stops the thread without running the pending finish, so that recording is not written to disk (QA S5, pre-existing) | P3 | S | review | 344 |
 

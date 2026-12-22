@@ -24,6 +24,7 @@ struct TakeData : std::enable_shared_from_this<TakeData>
     cantor::SoundSource source = cantor::SoundSource::voice; // the range it was analysed with
     uint64_t generation = 0;      // request that produced it (kept on conversion)
     cantor::Analysis analysis;
+    uint64_t noteSet = 0;         // changes when notes are detected afresh; conversions keep it, so edits carry over
     juce::String analysisId;      // names the saved copy of `analysis` (empty: not saved)
 
     bool isStereo() const { return ! right.empty(); }
@@ -130,6 +131,9 @@ public:
     bool isBusy() const { return busy.load() || completed.load() != requested.load(); }
     /** Why a recording is not on disk yet (it is tried again every few seconds); empty when all are saved. */
     juce::String getSaveError() const;
+    /** Name of the shown take's file when part of it is missing. */
+    juce::String getDamagedFile() const;
+    double getRate() const { return sampleRate.load(); }
     bool isUnsaved (const juce::File& takeFile) const;
 
     static juce::File takesFolder();
@@ -145,6 +149,9 @@ public:
     static juce::File analysisFile (const juce::File& takeFile, const juce::String& analysisId);
 
 private:
+    /** Recorded audio and the rate it was recorded at, which the host may have changed since. */
+    struct Recording : ChannelPair { double rate = 0.0; };
+
     void run() override;
     void drainCapture();
     void drainLocked (bool feedLiveView); // captureLock held
@@ -156,8 +163,9 @@ private:
     void post(); // jobLock held: a job was added to `pending`
     /** Writes a recording, or keeps it in memory and tries again later. */
     void save (const juce::File& file, const ChannelPair& audio, double sampleRate);
-    void saveNew (const ChannelPair& audio); // a recording that is not shown, under a new name
+    void saveNew (const Recording& audio); // a recording that is not shown, under a new name
     void retrySaving();
+    void setDamagedFile (const juce::String& name);
     void conformToRate (const cantor::NoteList& notes);
     void reanalyse();
     void renderNow (const cantor::NoteList& notes);
@@ -171,15 +179,15 @@ private:
     std::mutex captureLock;
     juce::AbstractFifo captureFifo { 1 };
     std::vector<float> captureRing, captureRingRight;
-    ChannelPair captureBuffer; // captureLock; both channels, also for mono
+    Recording captureBuffer; // captureLock; both channels, also for mono
     std::vector<float> liveMix; // captureLock
     std::atomic<bool> capturing { false };
     std::atomic<uint64_t> captureEpoch { 0 };   // bumped by beginCapture: a new recording
     uint64_t drainedEpoch = 0;                  // captureLock: recording captureBuffer belongs to
     // A recording that ended but was not yet taken when Transfer was armed again (captureLock).
-    ChannelPair endedAudio;
+    Recording endedAudio;
     uint64_t endedEpoch = 0;
-    std::vector<ChannelPair> orphanedAudio;
+    std::vector<Recording> orphanedAudio;
 
     // Live pitch of the recording (worker feeds it while draining).
     std::unique_ptr<cantor::LivePitchTracker> liveTracker; // worker only
@@ -220,6 +228,8 @@ private:
     mutable std::mutex unsavedLock;
     std::vector<Unsaved> unsaved;  // unsavedLock
     juce::String saveError;        // unsavedLock
+    juce::String damagedFile;      // unsavedLock: the shown take came from a file that is cut off
+    uint64_t lastNoteSet = 0;      // worker only
     juce::uint32 lastSaveAttempt = 0; // worker only
 
     mutable std::mutex resultLock;

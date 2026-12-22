@@ -114,7 +114,7 @@ public:
     void setMidiInstrument (cantor::MidiInstrument i) { midiInstrument.store ((int) i); }
     /** Voice or whistle (BL-358): the pitch range the take is analysed with. Changing it analyses the shown take
         again, replacing its notes. Saved with the project. */
-    void setSoundSource (cantor::SoundSource s) { engine.setSoundSource (s); }
+    void setSoundSource (cantor::SoundSource s);
     cantor::SoundSource getSoundSource() const { return engine.getSoundSource(); }
     cantor::MidiInstrument getMidiInstrument() const { return (cantor::MidiInstrument) midiInstrument.load(); }
     /** Message thread (the processor's timer calls it while on): queues a re-render on the preview
