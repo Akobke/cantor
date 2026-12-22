@@ -106,7 +106,7 @@ public:
         `embedded` replaces a missing file. `persist` saves a copy into the takes folder. */
     void loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
                    uint64_t generation, double notesSampleRate = 0.0, const juce::String& analysisId = {},
-                   std::shared_ptr<const EmbeddedTake> embedded = {});
+                   std::shared_ptr<const EmbeddedTake> embedded = {}, std::optional<cantor::SoundSource> notesSource = {});
     /** Drops the current take, any take still loading and any unread result: audio passes through. */
     void clear (uint64_t generation);
     /** `forTake` is the take the notes belong to; the request is dropped if another take has
@@ -210,6 +210,7 @@ private:
         std::optional<cantor::NoteList> loadNotes;
         bool loadPersist = false;
         double loadNotesRate = 0.0;
+        std::optional<cantor::SoundSource> loadNotesSource; // the source loadNotes were detected with
         juce::String loadAnalysis;
         std::shared_ptr<const EmbeddedTake> loadEmbedded;
         bool conform = false;

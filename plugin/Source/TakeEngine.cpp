@@ -222,12 +222,14 @@ void TakeEngine::finishCapture (int64_t timelineStart, uint64_t generation)
 }
 
 void TakeEngine::loadFile (const juce::File& file, int64_t timelineStart, std::optional<cantor::NoteList> notes, bool persist,
-                           uint64_t generation, double notesSampleRate, const juce::String& analysisId, std::shared_ptr<const EmbeddedTake> embedded)
+                           uint64_t generation, double notesSampleRate, const juce::String& analysisId, std::shared_ptr<const EmbeddedTake> embedded,
+                           std::optional<cantor::SoundSource> notesSource)
 {
     std::lock_guard<std::mutex> l (jobLock);
     pending.loadGeneration = generation;
     pending.loadFile = file;
     pending.loadNotesRate = notesSampleRate;
+    pending.loadNotesSource = notesSource;
     pending.loadTimelineStart = timelineStart;
     pending.loadNotes = std::move (notes);
     pending.loadPersist = persist;
@@ -299,6 +301,8 @@ void TakeEngine::run()
             pending = {};
             taken = requested.load();
             jobSource = getSoundSource();
+            if (job.loadNotesSource && *job.loadNotesSource != jobSource)
+                job.loadNotes.reset(); // switched while the project was being restored: detect afresh
 
             // State restored before prepareToPlay: keep the load until the rate is known so
             // the take is converted once, from the saved rate.
@@ -310,6 +314,7 @@ void TakeEngine::run()
                 pending.loadPersist = job.loadPersist;
                 pending.loadGeneration = job.loadGeneration;
                 pending.loadNotesRate = job.loadNotesRate;
+                pending.loadNotesSource = job.loadNotesSource;
                 pending.loadAnalysis = job.loadAnalysis;
                 pending.loadEmbedded = std::move (job.loadEmbedded);
                 job.loadFile.reset();
@@ -518,9 +523,10 @@ void TakeEngine::conformToRate (const cantor::NoteList& notes)
 
 void TakeEngine::setSoundSource (cantor::SoundSource source)
 {
+    // Under the lock: the worker must never take a job with the new source but without the request that goes with it.
+    std::lock_guard<std::mutex> l (jobLock);
     if (soundSource.exchange ((int) source) == (int) source)
         return;
-    std::lock_guard<std::mutex> l (jobLock);
     pending.reanalyse = true;
     pending.loadNotes.reset(); // notes saved for the old source belong to its pitch track: detect afresh
     post();

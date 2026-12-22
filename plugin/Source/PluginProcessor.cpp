@@ -812,7 +812,8 @@ void CantorAudioProcessor::restoreState (const juce::ValueTree& state)
     // Without notes, or with another source's, they are detected.
     const auto savedNotes = notesSourceOf (state) == state.getProperty ("soundSource", "voice") ? state.getChildWithName ("Notes") : juce::ValueTree();
     engine.loadFile (file, (juce::int64) state["timelineStart"], savedNotes.isValid() ? std::optional (notesFromTree (savedNotes)) : std::nullopt, false,
-                     generation, (double) state.getProperty ("sampleRate", 0.0), state["analysis"].toString(), copy);
+                     generation, (double) state.getProperty ("sampleRate", 0.0), state["analysis"].toString(), copy,
+                     state.getProperty ("soundSource", "voice").toString() == "whistle" ? cantor::SoundSource::whistle : cantor::SoundSource::voice);
 }
 
 juce::AudioProcessorEditor* CantorAudioProcessor::createEditor()
