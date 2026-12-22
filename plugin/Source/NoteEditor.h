@@ -28,6 +28,13 @@ public:
     /** Where a note is drawn, in this component's coordinates. */
     juce::Rectangle<float> noteBounds (const cantor::Note&) const;
 
+    /** Notes shaped by the loudness of the voice in them, or plain bars. */
+    void setWaveformShown (bool);
+    /** Zooms in time around the middle of the view. */
+    void zoomTime (double factor);
+    /** Shows the whole take. */
+    void zoomToFit();
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -39,7 +46,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
 private:
-    static constexpr float keyboardWidth = 48.0f, rulerHeight = 22.0f;
+    static constexpr float keyboardWidth = 72.0f, rulerHeight = 40.0f, keyStripX = 44.0f;
 
     float timeToX (double seconds) const { return keyboardWidth + (float) ((seconds - viewStart) * pxPerSecond); }
     double xToTime (float x) const { return viewStart + (x - keyboardWidth) / pxPerSecond; }
@@ -50,6 +57,10 @@ private:
     int edgeAt (const cantor::Note&, juce::Point<float>) const;
     int64_t minNoteLength() const;
     void fitView();
+    /** Outline of a note between the x positions `from` and `to`: a rounded bar, shaped by the voice's loudness
+        when the waveform view is on. */
+    juce::Path noteShape (juce::Rectangle<float> bounds, float from, float to) const;
+    float loudness (double outputSample) const; // 0..1 of the take's loud level
     float playheadX() const;
     void repaintPlayheadStrip();
     void setSelection (std::set<uint32_t>);
@@ -58,6 +69,9 @@ private:
     void paintCurves (juce::Graphics&);
     void paintNotes (juce::Graphics&);
     void paintRulerAndKeyboard (juce::Graphics&);
+    double timeStep() const;
+    void paintTimeLines (juce::Graphics&);
+    void paintTimeLabels (juce::Graphics&);
     void paintLive (juce::Graphics&);
     void followLive();
 
@@ -72,6 +86,8 @@ private:
     std::vector<float> offsets; // edited - original pitch per analysis frame
     cantor::TimeMap timeMap;    // source -> output time (curves are drawn where they sound)
 
+    bool waveformShown = true;
+    std::vector<float> levels; // per analysis frame: 0..1 of the take's loud level, smoothed
     bool fitPending = false; // take shown before the component had a size
     int64_t shownPlayhead = 0; // the playhead is always drawn here, so a partial repaint never leaves an old one behind
     double viewStart = 0.0, viewTop = 72.0;

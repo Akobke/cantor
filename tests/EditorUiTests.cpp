@@ -92,7 +92,7 @@ struct Rig
         c->mouseDoubleClick (event (c, at, at, {}, 2, false));
         pumpMs (60);
     }
-    /** Slider in the same toolbar row directly right of the label with this text. */
+    /** The slider under the label with this text. */
     juce::Slider* slider (const juce::String& label)
     {
         juce::Slider* best = nullptr;
@@ -100,7 +100,7 @@ struct Rig
             if (auto* l = dynamic_cast<juce::Label*> (c); l != nullptr && l->getText() == label)
                 for (auto* o : editor->getChildren())
                     if (auto* sl = dynamic_cast<juce::Slider*> (o))
-                        if (sl->getX() >= l->getRight() && (best == nullptr || sl->getX() < best->getX()))
+                        if (sl->getY() >= l->getBottom() && (best == nullptr || sl->getY() < best->getY()))
                             best = sl;
         CHECK_MSG (best != nullptr, "no slider '%s'", label.toRawUTF8());
         return best;
@@ -300,7 +300,7 @@ TEST ("ui: correct pitch, custom scale keys, zoom, scroll, playhead")
     r.p.setScale ({ cantor::Scale::Type::custom, 0, 0xfff });
     pumpMs (60);
     // Switch off G (note 2 is G3, 55) by clicking its piano key: it must then go to F# or G#.
-    const auto key = juce::Point<float> (40.0f, r.at (2).y - (float) ((55.0 - r.note (2).pitch()) * semitonePx));
+    const auto key = juce::Point<float> ((float) r.roll->getX() + 50.0f, r.at (2).y - (float) ((55.0 - r.note (2).pitch()) * semitonePx));
     r.click (key);
     CHECK_MSG (r.p.getScale().customMask == (0xfff & ~(1 << 7)), "mask %03x", r.p.getScale().customMask);
     r.pressButton ("Correct Pitch");
@@ -318,7 +318,7 @@ TEST ("ui: correct pitch, custom scale keys, zoom, scroll, playhead")
     CHECK (r.at (2).y > y);
 
     // Ruler click moves the playhead while stopped; Play after the end starts over.
-    r.click ({ 300.0f, 80.0f });
+    r.click (r.roll->getPosition().toFloat() + juce::Point<float> (150.0f, 20.0f));
     const auto position = r.p.getPlayheadPosition();
     CHECK (position > 0);
     r.p.setPreviewPosition ((int64_t) r.p.getTake()->audio.size() + 10);
@@ -349,7 +349,7 @@ TEST ("ui: sliders, space bar, horizontal scroll, pitch zoom, keyboard focus, tr
 
     // With nothing selected they act on every note; typed values are undoable too.
     r.click ({ 600.0f, 120.0f });
-    r.slider ("Drift corr.")->setValue (50.0, juce::sendNotificationSync);
+    r.slider ("Drift Corr.")->setValue (50.0, juce::sendNotificationSync);
     pumpMs (60);
     for (size_t i = 0; i < 4; ++i) CHECK (r.note (i).driftCorrection == 0.5);
     r.pressButton ("Undo");
@@ -486,4 +486,71 @@ TEST ("ui: live pitch while Transfer records, then the analysed take (BL-344)")
     CHECK (! r.roll->isShowingLive());
     CHECK_MSG (r.p.getNotes().size() == 2, "analysed take has %zu notes", r.p.getNotes().size());
     r.p.setPlayHead (nullptr);
+}
+
+TEST ("ui: every control is on screen and none overlap, from the smallest size up")
+{
+    Rig r;
+    for (const auto& [w, h] : { std::pair { 900, 610 }, { 1039, 610 }, { 1040, 700 }, { 1200, 652 }, { 2400, 1400 } })
+    {
+        r.editor->setSize (w, h);
+        std::vector<juce::Component*> shown;
+        for (auto* c : r.editor->getChildren())
+            if (c->isVisible() && dynamic_cast<juce::TooltipWindow*> (c) == nullptr && dynamic_cast<juce::ResizableCornerComponent*> (c) == nullptr)
+                shown.push_back (c);
+        CHECK_MSG (shown.size() > 30, "%zu components", shown.size());
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            const auto a = shown[i]->getBounds();
+            CHECK_MSG (! a.isEmpty() && r.editor->getLocalBounds().contains (a), "%d x %d: '%s' at %s", w, h, shown[i]->getTitle().toRawUTF8(), a.toString().toRawUTF8());
+            for (size_t j = i + 1; j < shown.size(); ++j)
+                CHECK_MSG (! a.intersects (shown[j]->getBounds()), "%d x %d: %s overlaps %s", w, h, a.toString().toRawUTF8(), shown[j]->getBounds().toString().toRawUTF8());
+        }
+    }
+}
+
+TEST ("ui: zoom buttons, fit and the waveform view")
+{
+    Rig r;
+    if (r.p.getNotes().size() != 4) { CHECK (false); return; }
+    const auto width = [&] { return r.roll->noteBounds (r.note (1)).getWidth(); };
+    const float before = width();
+    r.pressButton ("Zoom in");
+    CHECK_MSG (std::abs (width() / before - 1.4f) < 0.02f, "zoomed by %.2f", width() / before);
+    r.pressButton ("Zoom out");
+    CHECK (std::abs (width() / before - 1.0f) < 0.02f);
+    r.pressButton ("Fit");
+    const auto first = r.roll->noteBounds (r.note (0)), last = r.roll->noteBounds (r.note (3));
+    CHECK_MSG (first.getX() > 72.0f && last.getRight() < (float) r.roll->getWidth() && last.getRight() - first.getX() > 0.7f * (float) r.roll->getWidth(),
+               "fit shows %.0f..%.0f of %d", first.getX(), last.getRight(), r.roll->getWidth());
+    for (size_t i = 0; i < 4; ++i)
+        CHECK (r.roll->getLocalBounds().toFloat().contains (r.roll->noteBounds (r.note (i))));
+
+    const auto picture = [&] { return r.roll->createComponentSnapshot (r.roll->getLocalBounds()); };
+    const auto differ = [] (const juce::Image& a, const juce::Image& b)
+    {
+        int n = 0;
+        for (int y = 0; y < a.getHeight(); y += 2)
+            for (int x = 0; x < a.getWidth(); x += 2) n += a.getPixelAt (x, y) != b.getPixelAt (x, y);
+        return n;
+    };
+    r.roll->setWaveformShown (true);
+    const auto shaped = picture();
+    r.roll->setWaveformShown (false);
+    CHECK (differ (shaped, picture()) > 50);
+    r.roll->setWaveformShown (true);
+    CHECK (differ (shaped, picture()) == 0);
+}
+
+TEST ("ui: the level meter follows the output")
+{
+    Rig r;
+    r.p.takeOutputPeak();
+    juce::AudioBuffer<float> b (2, 512);
+    juce::MidiBuffer m;
+    b.clear();
+    b.setSample (1, 100, -0.7f);
+    r.p.processBlock (b, m);
+    CHECK (std::abs (r.p.takeOutputPeak() - 0.7f) < 1e-6f);
+    CHECK (r.p.takeOutputPeak() == 0.0f);
 }

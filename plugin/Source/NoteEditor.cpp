@@ -1,14 +1,16 @@
 #include "NoteEditor.h"
+#include "Theme.h"
 
 namespace
 {
     namespace Palette
     {
-        const juce::Colour background { 0xff1b1d22 }, blackKeyRow { 0xff17191d }, gridLine { 0xff2a2d34 };
-        const juce::Colour note { 0xffd9893b }, noteSelected { 0xfff2b45c }, noteMuted { 0xff5a5d66 };
-        const juce::Colour originalCurve { 0x60ffffff }, editedCurve { 0xff7fd4ff }, playhead { 0xffff5a5a };
-        const juce::Colour outOfScale { 0xff121317 }, keyInScale { 0xff7fd4ff };
-        const juce::Colour ruler { 0xff25282f }, text { 0xffb8bcc6 };
+        const juce::Colour background { 0xff11131e }, blackKeyRow { 0xff11131e }, whiteKeyRow { 0xff171a28 }, gridLine { 0xff2b3046 };
+        const juce::Colour noteEdge { 0xffa24a9c }, noteMiddle { 0xffd9688f }, noteCore { 0xffffb28c }, noteGlow { 0xffd45ab0 };
+        const juce::Colour selectedEdge { 0xffc76cc4 }, selectedMiddle { 0xfff08fb0 }, noteMuted { 0xff666b82 };
+        const juce::Colour originalCurve { 0x50ffffff }, editedCurve { 0xfff6f2fb }, playhead { 0xffffffff }, live { 0xff6fbdea };
+        const juce::Colour outOfScale { 0xff0c0d15 }, keyInScale { 0xff6fbdea };
+        const juce::Colour whiteKey { 0xffc3c7dc }, blackKey { 0xff3a3f58 }, text { 0xffb4b9cd };
     }
 
     constexpr float dragThresholdPx = 3.0f;
@@ -42,6 +44,34 @@ void NoteEditor::refresh()
     if (take != shownTake)
     {
         shownTake = take;
+        levels.clear();
+        if (take != nullptr)
+        {
+            const auto& frames = take->analysis.track.frames;
+            std::vector<float> voiced;
+            for (const auto& f : frames)
+                if (f.f0 > 0.0) voiced.push_back (f.rms);
+            float loud = 1.0f;
+            if (! voiced.empty())
+            {
+                const auto high = voiced.begin() + (ptrdiff_t) (voiced.size() * 9 / 10);
+                std::nth_element (voiced.begin(), high, voiced.end());
+                loud = std::max (1e-6f, *high);
+            }
+            levels.resize (frames.size());
+            for (size_t i = 0; i < frames.size(); ++i)
+            {
+                constexpr size_t reach = 5; // +-25 ms: the outline follows words, not single periods
+                float sum = 0.0f, weights = 0.0f;
+                for (size_t k = i > reach ? i - reach : 0; k <= i + reach && k < frames.size(); ++k)
+                {
+                    const float w = (float) (reach + 1 - (k > i ? k - i : i - k));
+                    sum += w * frames[k].rms;
+                    weights += w;
+                }
+                levels[i] = std::min (1.0f, sum / weights / loud);
+            }
+        }
         selection.clear();
         fitView();
     }
@@ -116,8 +146,8 @@ float NoteEditor::playheadX() const
 
 void NoteEditor::repaintPlayheadStrip()
 {
-    if (const float x = playheadX(); x > keyboardWidth - 2.0f && x < (float) getWidth() + 2.0f)
-        repaint ((int) x - 1, (int) rulerHeight, 3, getHeight() - (int) rulerHeight);
+    if (const float x = playheadX(); x > keyboardWidth - 9.0f && x < (float) getWidth() + 9.0f)
+        repaint ((int) x - 8, 0, 17, getHeight()); // the line and its handle
 }
 
 void NoteEditor::resized()
@@ -142,6 +172,43 @@ void NoteEditor::fitView()
     viewTop = std::round (centre + visibleSemitones / 2.0);
 }
 
+void NoteEditor::setWaveformShown (bool shown)
+{
+    waveformShown = shown;
+    repaint();
+}
+
+void NoteEditor::zoomTime (double factor)
+{
+    const float middle = (keyboardWidth + (float) getWidth()) / 2.0f;
+    const double time = xToTime (middle);
+    pxPerSecond = juce::jlimit (minPxPerSecond, maxPxPerSecond, pxPerSecond * factor);
+    viewStart = std::max (-1.0, time - (middle - keyboardWidth) / pxPerSecond);
+    repaint();
+}
+
+void NoteEditor::zoomToFit()
+{
+    if (shownTake == nullptr)
+        return;
+    const double seconds = std::max (0.1, sampleToSeconds ((int64_t) shownTake->audio.size()));
+    pxPerSecond = juce::jlimit (minPxPerSecond, maxPxPerSecond, ((double) getWidth() - keyboardWidth) / (seconds * 1.04));
+    viewStart = -0.02 * seconds;
+    double low = 1e9, high = -1e9;
+    for (const auto& n : processor.getNotes())
+    {
+        low = std::min (low, n.pitch());
+        high = std::max (high, n.pitch());
+    }
+    if (high >= low)
+    {
+        const double rows = std::max (18.0, high - low + 6.0), height = std::max (1.0, (double) getHeight() - rulerHeight);
+        pxPerSemitone = juce::jlimit (minPxPerSemitone, 28.0, height / rows);
+        viewTop = (low + high) / 2.0 + height / pxPerSemitone / 2.0;
+    }
+    repaint();
+}
+
 std::vector<uint32_t> NoteEditor::targetIds() const
 {
     if (! selection.empty())
@@ -164,7 +231,7 @@ juce::Rectangle<float> NoteEditor::noteBounds (const cantor::Note& n) const
 {
     const float x0 = timeToX (sampleToSeconds (n.outputStart()));
     const float x1 = timeToX (sampleToSeconds (n.outputEnd()));
-    const float h = (float) pxPerSemitone * 0.9f;
+    const float h = std::min ((float) pxPerSemitone * 1.5f, 30.0f);
     return { x0, midiToY (n.pitch()) - h / 2.0f, std::max (2.0f, x1 - x0), h };
 }
 
@@ -243,7 +310,7 @@ void NoteEditor::paintLive (juce::Graphics& g)
         if (x1 < keyboardWidth || x0 > (float) getWidth())
             continue;
         const juce::Rectangle<float> r (x0, midiToY (n.midi + 0.5), std::max (2.0f, x1 - x0), (float) pxPerSemitone);
-        g.setColour (Palette::note.withAlpha (n.open ? 1.0f : 0.8f));
+        g.setColour (Palette::noteMiddle.withAlpha (n.open ? 1.0f : 0.8f));
         g.drawRoundedRectangle (r, 3.0f, n.open ? 2.0f : 1.2f);
     }
 
@@ -288,7 +355,7 @@ void NoteEditor::paintLive (juce::Graphics& g)
             path.lineTo (timeToX ((double) i * hopSeconds), midiToY (b));
             drawing = true;
         }
-        g.setColour (style == clear ? Palette::editedCurve : style == unclear ? Palette::originalCurve.withAlpha (0.25f) : Palette::editedCurve.withAlpha (0.55f));
+        g.setColour (style == clear ? Palette::live : style == unclear ? Palette::originalCurve.withAlpha (0.25f) : Palette::live.withAlpha (0.55f));
         g.strokePath (path, juce::PathStrokeType (style == clear ? 1.8f : 1.2f));
     }
 
@@ -298,12 +365,12 @@ void NoteEditor::paintLive (juce::Graphics& g)
     g.restoreState();
 
     g.setColour (Palette::text);
-    g.setFont (13.0f);
+    g.setFont (Theme::font (14.0f));
     g.drawText (liveEndedAt > 0.0 ? "Analysing the recording..." : "Recording: live pitch (notes are provisional until you stop)", (int) keyboardWidth + 8, (int) rulerHeight + 6, 420, 18, juce::Justification::left);
     if (const auto readout = liveReadout(); readout.isNotEmpty())
     {
-        g.setFont (juce::Font (28.0f, juce::Font::bold));
-        g.setColour (Palette::editedCurve);
+        g.setFont (Theme::font (28.0f, true));
+        g.setColour (Palette::live);
         g.drawText (readout, getWidth() - 200, (int) rulerHeight + 6, 190, 34, juce::Justification::right);
     }
 }
@@ -312,6 +379,7 @@ void NoteEditor::paint (juce::Graphics& g)
 {
     g.fillAll (Palette::background);
     paintGrid (g);
+    paintTimeLines (g);
 
     if (liveShown)
     {
@@ -324,18 +392,28 @@ void NoteEditor::paint (juce::Graphics& g)
         paintNotes (g);
         paintCurves (g);
 
-        g.setColour (Palette::playhead);
-        g.drawVerticalLine ((int) playheadX(), rulerHeight, (float) getHeight());
         g.restoreState();
     }
     else
     {
         g.setColour (Palette::text);
+        g.setFont (Theme::font (16.0f));
         g.drawFittedText ("Arm Transfer and play your vocal in the host,\nor drop / load an audio file.",
-                          getLocalBounds(), juce::Justification::centred, 2);
+                          getLocalBounds().withTrimmedLeft ((int) keyboardWidth), juce::Justification::centred, 2);
     }
 
     paintRulerAndKeyboard (g);
+    paintTimeLabels (g);
+
+    if (! liveShown && shownTake != nullptr)
+        if (const float x = playheadX(); x >= keyboardWidth - 1.0f)
+        {
+            juce::Path handle;
+            handle.addTriangle (x - 6.0f, rulerHeight - 11.0f, x + 6.0f, rulerHeight - 11.0f, x, rulerHeight - 2.0f);
+            g.setColour (Palette::playhead);
+            g.fillPath (handle);
+            g.fillRect (x - 0.75f, rulerHeight - 3.0f, 1.5f, (float) getHeight() - rulerHeight + 3.0f);
+        }
 }
 
 void NoteEditor::paintGrid (juce::Graphics& g)
@@ -346,15 +424,13 @@ void NoteEditor::paintGrid (juce::Graphics& g)
     for (int m = (int) std::ceil (viewTop); m >= lowest; --m)
     {
         const float y = midiToY (m + 0.5);
-        if (showScale ? ! scale.contains (m) : isBlackKey (m))
+        g.setColour (showScale ? (scale.contains (m) ? Palette::whiteKeyRow : Palette::outOfScale)
+                               : (isBlackKey (m) ? Palette::blackKeyRow : Palette::whiteKeyRow));
+        g.fillRect (keyboardWidth, y, (float) getWidth() - keyboardWidth, (float) pxPerSemitone);
+        if (! isBlackKey (m) && ! isBlackKey (m - 1)) // E-F and B-C: two light rows meet
         {
-            g.setColour (showScale ? Palette::outOfScale : Palette::blackKeyRow);
-            g.fillRect (keyboardWidth, y, (float) getWidth() - keyboardWidth, (float) pxPerSemitone);
-        }
-        if (m % 12 == 0)
-        {
-            g.setColour (Palette::gridLine);
-            g.drawHorizontalLine ((int) (y + pxPerSemitone), keyboardWidth, (float) getWidth());
+            g.setColour (Palette::background);
+            g.fillRect (keyboardWidth, y + (float) pxPerSemitone - 0.5f, (float) getWidth() - keyboardWidth, 1.0f);
         }
     }
 }
@@ -388,78 +464,182 @@ void NoteEditor::paintCurves (juce::Graphics& g)
     }
 }
 
+float NoteEditor::loudness (double outputSample) const
+{
+    const auto& track = shownTake->analysis.track;
+    const double frame = timeMap.sourceAt (outputSample) / track.hop;
+    if (levels.empty() || frame < 0.0)
+        return 0.0f;
+    const auto i = std::min ((size_t) frame, levels.size() - 1), j = std::min (i + 1, levels.size() - 1);
+    const auto f = (float) (frame - std::floor (frame));
+    return levels[i] * (1.0f - f) + levels[j] * f;
+}
+
+juce::Path NoteEditor::noteShape (juce::Rectangle<float> r, float from, float to) const
+{
+    juce::Path shape;
+    const float corner = std::min ({ 7.0f, r.getWidth() / 2.0f, r.getHeight() / 2.0f });
+    if (! waveformShown || r.getWidth() < 6.0f)
+    {
+        shape.addRoundedRectangle (r.reduced (0.0f, r.getHeight() * 0.08f), corner);
+        return shape;
+    }
+    // Upper edge from left to right, then the lower edge back.
+    std::vector<juce::Point<float>> edge;
+    from = std::max (from, r.getX());
+    to = std::min (to, r.getRight());
+    const float full = r.getHeight() / 2.0f;
+    for (float x = from;; x = std::min (x + 2.0f, to))
+    {
+        float half = full * (0.42f + 0.58f * std::sqrt (loudness (xToTime (x) * shownTake->sampleRate)));
+        // Rounded ends.
+        if (const float d = std::min (x - r.getX(), r.getRight() - x); d < corner)
+            half -= corner - std::sqrt (std::max (0.0f, corner * corner - (corner - d) * (corner - d)));
+        edge.push_back ({ x, std::max (0.0f, half) });
+        if (x >= to) break;
+    }
+    const float middle = r.getCentreY();
+    shape.startNewSubPath (edge.front().x, middle - edge.front().y);
+    for (const auto& e : edge) shape.lineTo (e.x, middle - e.y);
+    for (auto e = edge.rbegin(); e != edge.rend(); ++e) shape.lineTo (e->x, middle + e->y);
+    shape.closeSubPath();
+    return shape;
+}
+
 void NoteEditor::paintNotes (juce::Graphics& g)
 {
+    constexpr float glow = 7.0f;
+    const auto clip = g.getClipBounds().toFloat().expanded (glow + 12.0f, 0.0f);
     for (const auto& n : processor.getNotes())
     {
         const auto r = noteBounds (n);
-        if (r.getRight() < keyboardWidth || r.getX() > (float) getWidth() || ! g.clipRegionIntersects (r.expanded (2.0f).getSmallestIntegerContainer()))
+        if (r.getRight() < keyboardWidth || r.getX() > (float) getWidth() || ! g.clipRegionIntersects (r.expanded (glow + 2.0f).getSmallestIntegerContainer()))
             continue;
-
+        const auto shape = noteShape (r, clip.getX(), clip.getRight());
         const bool selected = selection.count (n.id) > 0;
+        const float x = std::max (r.getX(), clip.getX()), right = std::min (r.getRight(), clip.getRight()), y = r.getCentreY();
         if (n.muted)
         {
+            g.setColour (Palette::noteMuted.withAlpha (0.16f));
+            g.fillPath (shape);
             g.setColour (Palette::noteMuted);
-            g.drawRoundedRectangle (r, 3.0f, 1.0f);
+            g.strokePath (shape, juce::PathStrokeType (1.0f));
         }
         else
         {
-            g.setColour ((selected ? Palette::noteSelected : Palette::note).withAlpha (0.85f));
-            g.fillRoundedRectangle (r, 3.0f);
+            for (const float w : { 2.0f * glow, 11.0f, 8.0f, 5.0f, 2.5f })
+            {
+                g.setColour (Palette::noteGlow.withAlpha (selected ? 0.085f : 0.05f));
+                g.strokePath (shape, juce::PathStrokeType (w, juce::PathStrokeType::curved));
+            }
+            juce::ColourGradient body (selected ? Palette::selectedEdge : Palette::noteEdge, 0.0f, r.getY(),
+                                       selected ? Palette::selectedEdge : Palette::noteEdge, 0.0f, r.getBottom(), false);
+            body.addColour (0.5, selected ? Palette::selectedMiddle : Palette::noteMiddle);
+            g.setGradientFill (body);
+            g.fillPath (shape);
+
+            // The bright line through the middle, fading out above and below.
+            juce::Graphics::ScopedSaveState state (g);
+            g.reduceClipRegion (shape);
+            const float reach = r.getHeight() * 0.22f;
+            juce::ColourGradient core (Palette::noteCore.withAlpha (0.0f), 0.0f, y - reach, Palette::noteCore.withAlpha (0.0f), 0.0f, y + reach, false);
+            core.addColour (0.5, Palette::noteCore.withAlpha (0.85f));
+            g.setGradientFill (core);
+            g.fillRect (x, y - reach, right - x, 2.0f * reach);
+            g.setColour (Palette::noteCore.brighter (0.3f));
+            g.fillRect (x, y - 0.6f, right - x, 1.2f);
         }
         if (selected)
         {
-            g.setColour (juce::Colours::white);
-            g.drawRoundedRectangle (r, 3.0f, 1.2f);
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.strokePath (shape, juce::PathStrokeType (1.4f));
         }
     }
 }
 
 void NoteEditor::paintRulerAndKeyboard (juce::Graphics& g)
 {
-    g.setColour (Palette::ruler);
+    g.setColour (Palette::background);
     g.fillRect (0.0f, 0.0f, (float) getWidth(), rulerHeight);
     g.fillRect (0.0f, rulerHeight, keyboardWidth, (float) getHeight() - rulerHeight);
-    g.setFont (11.0f);
-
-    // Time ruler: pick a tick spacing of at least ~70 px.
-    double step = 0.01;
-    for (double s : { 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0 })
-        if ((step = s) * pxPerSecond >= 70.0)
-            break;
-    g.setColour (Palette::text);
-    for (double t = std::floor (viewStart / step) * step; timeToX (t) < (float) getWidth(); t += step)
-    {
-        const float x = timeToX (t);
-        if (x < keyboardWidth)
-            continue;
-        g.drawVerticalLine ((int) x, rulerHeight - 6.0f, rulerHeight);
-        g.drawText (juce::String (t, step < 1.0 ? 2 : 0) + "s", (int) x + 3, 2, 60, (int) rulerHeight - 6, juce::Justification::left);
-    }
 
     const auto scale = processor.getScale();
     const bool showScale = scale.type != cantor::Scale::Type::chromatic;
 
     // Keyboard, marking the scale's keys, with a label at each C.
+    g.saveState();
+    g.reduceClipRegion (0, (int) rulerHeight, (int) keyboardWidth, getHeight() - (int) rulerHeight);
+    g.setFont (Theme::font (13.5f));
+    constexpr float stripWidth = keyboardWidth - keyStripX - 4.0f;
+    const float row = (float) pxPerSemitone;
     const int lowest = (int) std::floor (viewTop - ((double) getHeight() - rulerHeight) / pxPerSemitone) - 1;
+    g.setColour (Palette::blackKey);
+    g.fillRect (keyStripX, rulerHeight, stripWidth, (float) getHeight() - rulerHeight);
     for (int m = (int) std::ceil (viewTop); m >= lowest; --m)
     {
         const float y = midiToY (m + 0.5);
-        if (y < rulerHeight - (float) pxPerSemitone)
-            continue;
-        g.setColour (isBlackKey (m) ? juce::Colour (0xff111215) : juce::Colour (0xffd6d8dc));
-        g.fillRect (keyboardWidth - 14.0f, std::max (y, rulerHeight), 14.0f, (float) pxPerSemitone - 1.0f);
-        if (showScale && scale.contains (m) && y >= rulerHeight)
+        if (! isBlackKey (m))
+        {
+            g.setColour (Palette::whiteKey);
+            g.fillRect (keyStripX, y + 0.6f, stripWidth, row - 1.2f);
+        }
+        if (showScale && scale.contains (m))
         {
             g.setColour (Palette::keyInScale);
-            g.fillRect (keyboardWidth - 4.0f, y, 4.0f, (float) pxPerSemitone - 1.0f);
+            g.fillRect (keyStripX + stripWidth - 5.0f, y + 0.6f, 5.0f, row - 1.2f);
         }
-        if (m % 12 == 0 && y >= rulerHeight)
+        if (m % 12 == 0)
         {
             g.setColour (Palette::text);
-            g.drawText ("C" + juce::String (m / 12 - 1), 2, (int) y, (int) keyboardWidth - 18, (int) pxPerSemitone,
-                        juce::Justification::centredLeft);
+            g.drawText ("C" + juce::String (m / 12 - 1), juce::Rectangle<float> (0.0f, y + row / 2.0f - 10.0f, keyStripX - 8.0f, 20.0f), juce::Justification::centredRight);
         }
+    }
+    g.restoreState();
+}
+
+/** Seconds between time lines: at least ~90 px. */
+double NoteEditor::timeStep() const
+{
+    double step = 60.0;
+    for (double s : { 30.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.01 })
+        if (s * pxPerSecond >= 90.0)
+            step = s;
+    return step;
+}
+
+/** Lines through the view at round times, labelled at the top. Drawn under the notes. */
+void NoteEditor::paintTimeLines (juce::Graphics& g)
+{
+    const double step = timeStep();
+    for (auto i = (int64_t) std::max (0.0, std::ceil (viewStart / step)); timeToX ((double) i * step) < (float) getWidth(); ++i)
+    {
+        const double t = (double) i * step;
+        const float x = timeToX (t);
+        if (x < keyboardWidth)
+            continue;
+        g.setColour (Palette::gridLine);
+        g.fillRect (std::floor (x), rulerHeight - 14.0f, 1.0f, (float) getHeight() - rulerHeight + 14.0f);
+    }
+}
+
+void NoteEditor::paintTimeLabels (juce::Graphics& g)
+{
+    const double step = timeStep();
+    g.setFont (Theme::font (13.0f));
+    for (auto i = (int64_t) std::max (0.0, std::ceil (viewStart / step)); timeToX ((double) i * step) < (float) getWidth(); ++i)
+    {
+        const double t = (double) i * step;
+        const float x = timeToX (t);
+        if (x < keyboardWidth)
+            continue;
+        const auto hundredths = (int64_t) std::llround (t * 100.0);
+        auto label = juce::String (hundredths / 6000) + ":" + juce::String (hundredths / 100 % 60).paddedLeft ('0', 2);
+        if (step < 1.0)
+            label << "." << juce::String (hundredths % 100).paddedLeft ('0', 2);
+        g.setColour (Palette::gridLine);
+        g.fillRect (std::floor (x), rulerHeight - 14.0f, 1.0f, 14.0f);
+        g.setColour (Palette::text);
+        g.drawText (label, juce::Rectangle<float> (x + 5.0f, 6.0f, 70.0f, 22.0f), juce::Justification::centredLeft);
     }
 }
 

@@ -590,7 +590,7 @@ TEST ("editor: moving the playhead redraws two strips, not the view, and leaves 
     CHECK (view.isOpaque());
     auto image = view.createComponentSnapshot (view.getLocalBounds());
     // Repaint only the strips a move touches, on the old picture, and compare with a full repaint.
-    auto xOf = [] (int64_t pos) { return (int) (48.0f + (float) ((double) pos / sr * 120.0)); };
+    auto xOf = [] (int64_t pos) { return (int) (72.0f + (float) ((double) pos / sr * 120.0)); };
     int64_t last = 0;
     for (const int64_t pos : { 20000, 21000, 60000, 5000, 100000 })
     {
@@ -599,14 +599,14 @@ TEST ("editor: moving the playhead redraws two strips, not the view, and leaves 
         for (const auto at : { last, pos })
         {
             juce::Graphics g (image);
-            g.reduceClipRegion (xOf (at) - 1, 22, 3, 378);
+            g.reduceClipRegion (xOf (at) - 8, 0, 17, 400);
             view.paint (g);
         }
         last = pos;
         const auto whole = view.createComponentSnapshot (view.getLocalBounds());
         int different = 0;
         for (int y = 0; y < 400; ++y)
-            for (int x = 0; x < 900; ++x) different += image.getPixelAt (x, y).getPerceivedBrightness() - whole.getPixelAt (x, y).getPerceivedBrightness() > 0.05f;
+            for (int x = 0; x < 900; ++x) different += std::abs (image.getPixelAt (x, y).getPerceivedBrightness() - whole.getPixelAt (x, y).getPerceivedBrightness()) > 0.05f;
         CHECK_MSG (different == 0, "%d pixels left over at %lld", different, (long long) pos);
     }
 }

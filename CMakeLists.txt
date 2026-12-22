@@ -105,6 +105,7 @@ target_sources(Cantor PRIVATE
     plugin/Source/PluginEditor.cpp
     plugin/Source/TakeEngine.cpp
     plugin/Source/AudioFiles.cpp
+    plugin/Source/Theme.cpp
     plugin/Source/NoteEditor.cpp)
 
 target_compile_definitions(Cantor PUBLIC ${CANTOR_JUCE_DEFINITIONS})
@@ -136,6 +137,7 @@ add_library(cantor_plugin_testable STATIC
     plugin/Source/PluginEditor.cpp
     plugin/Source/TakeEngine.cpp
     plugin/Source/AudioFiles.cpp
+    plugin/Source/Theme.cpp
     plugin/Source/NoteEditor.cpp)
 target_include_directories(cantor_plugin_testable PUBLIC tests/support plugin/Source)
 target_compile_definitions(cantor_plugin_testable PUBLIC

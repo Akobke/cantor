@@ -75,6 +75,8 @@ public:
     void setPreviewPosition (int64_t timelineSample) { previewPosition.store (timelineSample); playhead.store (timelineSample); }
     int64_t getPlayheadPosition() const { return playhead.load(); }
 
+    /** Highest output sample since the last call (1 = full scale), for the level meter. */
+    float takeOutputPeak() { return outputPeak.exchange (0.0f); }
     juce::String getStatus() const;
     /** Something the user must know about (a recording that is not on disk); shown before anything else. */
     juce::String getWarning() const;
@@ -200,6 +202,8 @@ private:
     std::atomic<double> hostBpm { 120.0 };
     std::atomic<int> hostNumerator { 4 }, hostDenominator { 4 };
     std::atomic<int64_t> previewPosition { 0 }, playhead { 0 };
+
+    std::atomic<float> outputPeak { 0.0f };
 
     // Audio thread only.
     int64_t expectedCapturePosition = 0;

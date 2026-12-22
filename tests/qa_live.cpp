@@ -406,7 +406,7 @@ struct EditorRig
         for (auto* c : ed->getChildren())
         {
             if (auto* r = dynamic_cast<NoteEditor*> (c)) roll = r;
-            if (auto* b = dynamic_cast<juce::ComboBox*> (c); b && b->getItemText (0) == "Bend 2 st") bend = b;
+            if (auto* b = dynamic_cast<juce::ComboBox*> (c); b && b->getItemText (0) == "2 st") bend = b;
         }
     }
 };

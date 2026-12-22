@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NoteEditor.h"
+#include "Theme.h"
 
 class CantorAudioProcessorEditor : public juce::AudioProcessorEditor,
                                    public juce::FileDragAndDropTarget,
@@ -30,6 +31,9 @@ private:
     /** Applies `edit` to every targeted note as one live gesture (used by sliders). */
     void editTargets (const std::function<void (cantor::Note&)>& edit);
 
+    juce::String takeSummary() const;
+
+    Theme::LookAndFeel theme; // before every component that uses it
     CantorAudioProcessor& audioProcessor;
     NoteEditor noteEditor;
 
@@ -44,14 +48,26 @@ private:
     juce::String message;
     juce::uint32 messageAt = 0;
     void exportAudioToChosenFile();
-    juce::PopupMenu recordingMenu();
+    void addRecordingItems (juce::PopupMenu&);
     void recordingMenuChosen (int item);
     void locateRecording();
     void removeUnusedRecordings();
     std::unique_ptr<juce::Component> midiDragHandle;
+    juce::TextButton correctMenuButton { "Correct Pitch" }, settingsButton { "Settings" };
+    void showCorrectMenu();
+    void showSettingsMenu();
+    /** Corrects the given notes (all when `all`) at `strength` 0..1, as one undo step. */
+    void correctNotes (bool all, double strength);
+    juce::ToggleButton waveformSwitch;
+    juce::TextButton zoomOutButton { "Zoom out" }, zoomInButton { "Zoom in" }, fitButton { "Fit" };
+    Theme::LevelMeter meter;
+    std::vector<int> dividers; // y of the sidebar's lines
+    juce::Rectangle<int> infoIcon;
     juce::ComboBox keyBox, scaleBox;
     juce::Slider correctStrength, driftSlider, modulationSlider;
-    juce::Label keyLabel { {}, "Key" }, strengthLabel { {}, "Strength" }, driftLabel { {}, "Drift corr." }, modulationLabel { {}, "Modulation" }, statusLabel;
+    juce::Label keyLabel { {}, "Key" }, scaleLabel { {}, "Scale" }, strengthLabel { {}, "Strength" }, driftLabel { {}, "Drift Corr." }, modulationLabel { {}, "Modulation" },
+                instrumentLabel { {}, "Pitch Mode" }, bendLabel { {}, "Bend" }, midiModeLabel { {}, "MIDI" }, viewLabel { {}, "View" }, waveformLabel { {}, "Waveform" },
+                zoomLabel { {}, "Zoom" }, statusLabel;
 
     bool sliderDragging = false;
     juce::String selectionText; // shown instead of the status while one note is selected

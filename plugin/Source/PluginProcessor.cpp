@@ -235,6 +235,9 @@ void CantorAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     chooseVoice (hostPlaying || preview, preview, transferring, position); // while recording the input passes through
     playVoices (buffer);
 
+    if (const float peak = buffer.getMagnitude (0, numSamples); peak > outputPeak.load (std::memory_order_relaxed))
+        outputPeak.store (peak, std::memory_order_relaxed);
+
     if (preview)
     {
         if (voice.audio != nullptr && voice.position >= voice.audio->timelineStart + voice.audio->length)

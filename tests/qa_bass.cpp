@@ -789,8 +789,8 @@ TEST ("editor: instrument box and Bend box follow the state on open, on change, 
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     ed->setSize (1400, 700);
     ed->setVisible (true);
-    auto* inst = comboStarting (*ed, "As sung");
-    auto* bend = comboStarting (*ed, "Bend 2 st");
+    auto* inst = comboStarting (*ed, "As Sung");
+    auto* bend = comboStarting (*ed, "2 st");
     if (inst == nullptr || bend == nullptr) { CHECK_MSG (false, "no instrument or bend box"); return; }
     CHECK_MSG (inst->getSelectedId() == 2 && ! bend->isEnabled(), "open with bass: instrument %d, bend enabled %d", inst->getSelectedId(), (int) bend->isEnabled());
     CHECK (inst->getItemText (1) == "Hum-to-Bass");

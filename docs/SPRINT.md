@@ -281,3 +281,14 @@ Goal: every finding of the code and sound audit fixed and guarded by a test. See
 - Cost: idle workers sleep; the playhead redraws two strips; edits share unchanged audio.
 - Practice: Release by default, sanitizer builds, pluginval and auval in CI.
 - Not part of it: BL-360 (whistles shifted down 7 st or more sound at the wrong pitch) is still open.
+
+## Sprint 9 (2026-12-22) - New look
+Goal: the editor looks like the user's reference picture (docs/images/editor.png shows the result).
+- `Theme` draws every control: header (Transfer, Load, Play, Undo/Redo, Merge, Mute, Correct Pitch menu, Voice, settings, export),
+  sidebar (key, scale, correction, sliders, MIDI, view, zoom) and status bar (notes, times, Drag MIDI, level meter, Hear MIDI).
+- Notes glow and are shaped by the voice's loudness (Waveform switch, remembered); piano strip, time lines, playhead handle.
+- New: Correct Pitch menu (set strengths, back to the sung pitch), zoom buttons and Fit, output level meter with clip light.
+- Moved: Export is the waveform icon, Hear MIDI the headphones, the Recording options are behind the gear.
+- Smallest window is now 900 x 610.
+- Found on the way: the worker ran at low priority, so on a computer with every core busy a long recording was cut short
+  (live view 328 s behind at 20x). Now normal priority: 1.5 s behind under the same load.

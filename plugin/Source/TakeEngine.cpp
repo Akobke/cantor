@@ -76,7 +76,9 @@ void RenderedTake::copyTo (float* destination, int channel, int64_t from, int64_
 
 TakeEngine::TakeEngine() : juce::Thread ("Cantor worker")
 {
-    startThread (juce::Thread::Priority::low);
+    // Not low: on a busy computer that starves, a recording overflows its buffer and is cut short, and the user
+    // waits for the analysis. Audio threads run far above this.
+    startThread (juce::Thread::Priority::normal);
 }
 
 TakeEngine::~TakeEngine()

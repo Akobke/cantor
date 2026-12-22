@@ -1149,7 +1149,7 @@ TEST ("editor: the Voice / Whistle box shows the source on open, follows a resto
     for (int w : { 1400, 1100, 900 })
     {
         ed->setSize (w, 600);
-        auto* inst = comboStarting (*ed, "As sung");
+        auto* inst = comboStarting (*ed, "As Sung");
         CHECK_MSG (box->isVisible() && box->getRight() <= ed->getWidth() && box->getWidth() >= 60, "%d px: box at %s", w, box->getBounds().toString().toRawUTF8());
         if (inst != nullptr)
             CHECK_MSG (! box->getBounds().intersects (inst->getBounds()), "%d px: box overlaps the instrument box", w);
