@@ -149,7 +149,7 @@ jobs:
           ./build/qa_audit
           if [ "${{ matrix.name }}" = thread ]; then
             # The rest analyses long takes on one thread, ~30x slower here and nothing to find.
-            ./build/qa_audit2 "playback stress" && ./build/qa_audit2 "worker" && ./build/qa_audit2 "ui2"
+            ./build/qa_audit2 "playback stress" && ./build/qa_audit2 "worker" && ./build/qa_audit2 "takes replaced"
           else
             ./build/qa_audit2
           fi
