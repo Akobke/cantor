@@ -6,6 +6,13 @@
 
 namespace
 {
+    /** The sound source a saved state's notes were detected with: they fit no other. While a recording is
+        missing the source may be switched, and the notes are kept in case it is switched back. */
+    juce::var notesSourceOf (const juce::ValueTree& state)
+    {
+        return state.getProperty ("notesSource", state.getProperty ("soundSource", "voice"));
+    }
+
     constexpr int timerHz = 20;
     constexpr double fadeSeconds = 0.008;      // between two renders of a take, or playing and not
     constexpr double edgeSeconds = 0.005;      // between the input and the take where the take starts and ends
@@ -680,7 +687,10 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
             if (restored.hasProperty (name))
                 state.setProperty (name, restored[name], nullptr);
         if (const auto saved = restored.getChildWithName ("Notes"); saved.isValid())
+        {
             state.appendChild (saved.createCopy(), nullptr);
+            state.setProperty ("notesSource", notesSourceOf (restored), nullptr);
+        }
     }
     else if (take != nullptr && take->generation >= restoreGeneration.load())
     {
@@ -717,18 +727,6 @@ void CantorAudioProcessor::setStateInformation (const void* data, int sizeInByte
     restoreState (state);
 }
 
-void CantorAudioProcessor::setSoundSource (cantor::SoundSource s)
-{
-    if (s != getSoundSource())
-    {
-        // Saved notes waiting for their recording belong to the old source's pitch.
-        const juce::ScopedLock l (stateLock);
-        if (restored.isValid())
-            restored.removeChild (restored.getChildWithName ("Notes"), nullptr);
-    }
-    engine.setSoundSource (s);
-}
-
 bool CantorAudioProcessor::isRecordingMissing() const
 {
     const juce::ScopedLock l (stateLock);
@@ -744,6 +742,7 @@ bool CantorAudioProcessor::locateRecording (const juce::File& file)
             return false;
         state = restored.createCopy();
     }
+    state.setProperty ("notesSource", notesSourceOf (state), nullptr);
     writeSettings (state); // as they are now: they may have been changed since the project was opened
     state.setProperty ("takeFile", file.getFullPathName(), nullptr);
     restoreState (state);
@@ -809,7 +808,8 @@ void CantorAudioProcessor::restoreState (const juce::ValueTree& state)
             copy->analysis = *analysis;
     }
 
-    const auto savedNotes = state.getChildWithName ("Notes"); // none: they are detected
+    // Without notes, or with another source's, they are detected.
+    const auto savedNotes = notesSourceOf (state) == state.getProperty ("soundSource", "voice") ? state.getChildWithName ("Notes") : juce::ValueTree();
     engine.loadFile (file, (juce::int64) state["timelineStart"], savedNotes.isValid() ? std::optional (notesFromTree (savedNotes)) : std::nullopt, false,
                      generation, (double) state.getProperty ("sampleRate", 0.0), state["analysis"].toString(), copy);
 }

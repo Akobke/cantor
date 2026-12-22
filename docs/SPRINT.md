@@ -302,3 +302,4 @@ Goal: the editor looks like the user's reference picture (docs/images/editor.png
   that goes there and back, and never land on freshly detected notes; no extra files when a damaged project is reopened;
   notes of the other sound source are dropped while a recording is missing; keys typed in a value box stay there.
   Probes kept as `qa_audit3`.
+- QA round 3: accept. One P3, fixed: switching the source while a recording is missing no longer discards the saved edits.
