@@ -46,7 +46,7 @@ namespace
 
 void FractionalDelay::coefficients (double fraction, float* out)
 {
-    constexpr int phases = 512;
+    static constexpr int phases = 512; // static: MSVC does not let the lambda below use a local one
     static const auto table = []
     {
         std::vector<std::array<float, taps>> t (phases + 1);
