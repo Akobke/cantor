@@ -53,13 +53,6 @@ struct RenderedTake
     }
 };
 
-/** Copies of a recording and its analysis kept inside the project. */
-struct EmbeddedTake
-{
-    juce::MemoryBlock audio, analysis;
-    double gain = 1.0;
-};
-
 /** What the recording sounds like so far (BL-344): pitch per frame and provisional notes, from the
     streaming tracker on the worker. Final frames never change; provisional ones follow them. */
 struct LiveCapture
@@ -146,7 +139,9 @@ public:
     /** Recordings (and their analyses) no project has loaded or saved for `days`. */
     static juce::Array<juce::File> unusedFiles (int days);
     /** Notes that a project still uses this recording. */
-    static void markUsed (const juce::File& takeFile);
+    static void markUsed (const juce::File& takeFile, const juce::String& analysisId = {});
+    static bool isAnalysisId (const juce::String&);
+    /** No file when the id is not one of ours. */
     static juce::File analysisFile (const juce::File& takeFile, const juce::String& analysisId);
 
 private:
@@ -155,7 +150,7 @@ private:
     void drainLocked (bool feedLiveView); // captureLock held
     void setSource (ChannelPair audio, double sampleRate, int64_t timelineStart, juce::File file,
                     std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom = {}, bool recorded = false,
-                    const juce::String& savedAnalysis = {});
+                    const juce::String& savedAnalysis = {}, const EmbeddedTake* embedded = nullptr);
     ChannelPair channelsOf (const TakeData&) const;
     bool hasNewJob() const { return requested.load() != taken; }
     void post(); // jobLock held: a job was added to `pending`
@@ -163,7 +158,7 @@ private:
     void save (const juce::File& file, const ChannelPair& audio, double sampleRate);
     void saveNew (const ChannelPair& audio); // a recording that is not shown, under a new name
     void retrySaving();
-    void conformToRate();
+    void conformToRate (const cantor::NoteList& notes);
     void reanalyse();
     void renderNow (const cantor::NoteList& notes);
     void setStatus (const juce::String& s);

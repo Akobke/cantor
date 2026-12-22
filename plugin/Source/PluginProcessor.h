@@ -134,6 +134,7 @@ private:
     juce::CriticalSection orderLock;
     void notesChanged();
     void restoreState (const juce::ValueTree& state);
+    void writeSettings (juce::ValueTree& state) const;
     /** The take as it is kept inside the project; encoded once per take. */
     std::shared_ptr<const EmbeddedTake> embeddedCopy (const TakeData& t);
 

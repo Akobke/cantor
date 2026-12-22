@@ -16,7 +16,7 @@ namespace
     constexpr float dragThresholdPx = 3.0f;
     constexpr float edgeGrabPx = 4.0f;          // this close to a note's start or end: stretch
     constexpr double minNoteSeconds = 0.02;     // shortest a note can be stretched or squeezed to
-    constexpr double minPxPerSecond = 10.0, maxPxPerSecond = 2000.0;
+    constexpr double minPxPerSecond = 0.5, maxPxPerSecond = 2000.0;
     constexpr double minPxPerSemitone = 5.0, maxPxPerSemitone = 48.0;
 
     bool isBlackKey (int midi)
@@ -41,9 +41,9 @@ double NoteEditor::sampleToSeconds (int64_t s) const
 void NoteEditor::refresh()
 {
     const auto* take = processor.getTake();
-    if (take != shownTake)
+    if (take != shownTake.get())
     {
-        shownTake = take;
+        shownTake = take != nullptr ? take->shared_from_this() : nullptr;
         levels.clear();
         if (take != nullptr)
         {
@@ -98,7 +98,8 @@ void NoteEditor::updatePlayhead()
         if (starting)
         {
             liveShown = liveCentrePending = true;
-            takeBeforeLive = processor.getTake();
+            const auto* before = processor.getTake();
+            takeBeforeLive = before != nullptr ? before->shared_from_this() : nullptr;
             savedViewStart = viewStart;
             viewStart = 0.0;
             live = {};
@@ -121,15 +122,19 @@ void NoteEditor::updatePlayhead()
             liveEndedAt = nowMs;
             repaint();
         }
-        const bool arrived = processor.getTake() != takeBeforeLive;
+        const bool arrived = processor.getTake() != takeBeforeLive.get();
         if (arrived || (! processor.isEngineBusy() && nowMs - liveEndedAt > 1500.0) || nowMs - liveEndedAt > 60000.0)
         {
             liveShown = false;
             if (! arrived)
                 viewStart = savedViewStart;
+            takeBeforeLive = nullptr;
             repaint();
         }
     }
+
+    if (processor.getTake() != shownTake.get())
+        refresh(); // before drawing the new notes over the old take
 
     const auto position = processor.getPlayheadPosition();
     if (position == shownPlayhead)
@@ -443,14 +448,19 @@ void NoteEditor::paintCurves (juce::Graphics& g)
     const double t0 = xToTime (std::max (keyboardWidth, clip.getX())), t1 = xToTime (std::min ((float) getWidth(), clip.getRight()));
     // Frames are in source time; the view shows output time.
     const double s0 = timeMap.sourceAt (t0 * track.sampleRate), s1 = timeMap.sourceAt (t1 * track.sampleRate);
-    const auto first = (size_t) std::max (0.0, s0 / track.hop - 1);
-    const auto last = std::min (track.frames.size(), (size_t) std::max (0.0, s1 / track.hop + 2));
+    // Zoomed out, many frames share a pixel: draw every n-th, counted from the start of the take so that a strip
+    // picks the same ones as the whole view.
+    const double pxPerFrame = pxPerSecond * track.hop / track.sampleRate;
+    const auto stride = (size_t) std::max (1.0, std::floor (0.8 / pxPerFrame));
+    auto first = (size_t) std::max (0.0, s0 / track.hop - 1.0 - (double) stride);
+    first -= first % stride;
+    const auto last = std::min (track.frames.size(), (size_t) std::max (0.0, s1 / track.hop + 2.0 + (double) stride));
 
     for (const bool edited : { false, true })
     {
         juce::Path path;
         bool drawing = false;
-        for (size_t i = first; i < last; ++i)
+        for (size_t i = first; i < last; i += stride)
         {
             if (! track.isVoiced (i)) { drawing = false; continue; }
             const double midi = track.midi (i) + (edited && i < offsets.size() ? offsets[i] : 0.0f);
@@ -486,11 +496,15 @@ juce::Path NoteEditor::noteShape (juce::Rectangle<float> r, float from, float to
     }
     // Upper edge from left to right, then the lower edge back.
     std::vector<juce::Point<float>> edge;
-    from = std::max (from, r.getX());
+    // Points sit on a grid fixed to the note, so a strip of it is drawn exactly like the whole.
+    constexpr float spacing = 2.0f;
+    from = r.getX() + spacing * std::floor (std::max (0.0f, from - r.getX()) / spacing);
+    to = to >= r.getRight() ? r.getRight() : r.getX() + spacing * std::ceil (std::max (0.0f, to - r.getX()) / spacing);
     to = std::min (to, r.getRight());
     const float full = r.getHeight() / 2.0f;
-    for (float x = from;; x = std::min (x + 2.0f, to))
+    for (int k = 0;; ++k)
     {
+        const float x = std::min (from + spacing * (float) k, to);
         float half = full * (0.42f + 0.58f * std::sqrt (loudness (xToTime (x) * shownTake->sampleRate)));
         // Rounded ends.
         if (const float d = std::min (x - r.getX(), r.getRight() - x); d < corner)
@@ -527,10 +541,16 @@ void NoteEditor::paintNotes (juce::Graphics& g)
         }
         else
         {
-            for (const float w : { 2.0f * glow, 11.0f, 8.0f, 5.0f, 2.5f })
+            // Rounded boxes rather than strokes of the outline: hundreds of notes may be on screen. Fewer for
+            // tiny ones, where the difference does not show.
+            const float half = r.getHeight() / 2.0f * (waveformShown ? 0.85f : 0.84f);
+            const auto box = r.withHeight (2.0f * half).withCentre (r.getCentre());
+            const bool tiny = r.getWidth() < 10.0f;
+            for (const float w : { glow, 5.5f, 4.0f, 2.5f, 1.2f })
             {
+                if (tiny && (w > 6.0f || w < 2.0f)) continue;
                 g.setColour (Palette::noteGlow.withAlpha (selected ? 0.085f : 0.05f));
-                g.strokePath (shape, juce::PathStrokeType (w, juce::PathStrokeType::curved));
+                g.fillRoundedRectangle (box.expanded (w), 6.0f + w);
             }
             juce::ColourGradient body (selected ? Palette::selectedEdge : Palette::noteEdge, 0.0f, r.getY(),
                                        selected ? Palette::selectedEdge : Palette::noteEdge, 0.0f, r.getBottom(), false);
@@ -539,15 +559,15 @@ void NoteEditor::paintNotes (juce::Graphics& g)
             g.fillPath (shape);
 
             // The bright line through the middle, fading out above and below.
-            juce::Graphics::ScopedSaveState state (g);
-            g.reduceClipRegion (shape);
-            const float reach = r.getHeight() * 0.22f;
+            // Kept inside the thinnest outline and off the rounded ends, so it needs no clipping.
+            const float reach = r.getHeight() * 0.2f, inset = std::min (3.0f, r.getWidth() / 4.0f);
+            const float coreX = std::max (x, r.getX() + inset), coreRight = std::min (right, r.getRight() - inset);
             juce::ColourGradient core (Palette::noteCore.withAlpha (0.0f), 0.0f, y - reach, Palette::noteCore.withAlpha (0.0f), 0.0f, y + reach, false);
             core.addColour (0.5, Palette::noteCore.withAlpha (0.85f));
             g.setGradientFill (core);
-            g.fillRect (x, y - reach, right - x, 2.0f * reach);
+            g.fillRect (coreX, y - reach, std::max (0.0f, coreRight - coreX), 2.0f * reach);
             g.setColour (Palette::noteCore.brighter (0.3f));
-            g.fillRect (x, y - 0.6f, right - x, 1.2f);
+            g.fillRect (coreX, y - 0.6f, std::max (0.0f, coreRight - coreX), 1.2f);
         }
         if (selected)
         {
@@ -600,8 +620,8 @@ void NoteEditor::paintRulerAndKeyboard (juce::Graphics& g)
 /** Seconds between time lines: at least ~90 px. */
 double NoteEditor::timeStep() const
 {
-    double step = 60.0;
-    for (double s : { 30.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.01 })
+    double step = 600.0;
+    for (double s : { 300.0, 120.0, 60.0, 30.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.25, 0.1, 0.05, 0.01 })
         if (s * pxPerSecond >= 90.0)
             step = s;
     return step;

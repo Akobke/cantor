@@ -144,17 +144,12 @@ void CantorAudioProcessorEditor::showSettingsMenu()
                         [safe] (int choice) { if (safe != nullptr) safe->recordingMenuChosen (choice); });
 }
 
-void CantorAudioProcessorEditor::correctNotes (bool all, double strength)
+void CantorAudioProcessorEditor::correctNotes (const std::vector<uint32_t>& ids, double strength)
 {
-    std::set<uint32_t> ids;
-    if (all)
-        for (const auto& n : audioProcessor.getNotes()) ids.insert (n.id);
-    else
-        for (const auto id : noteEditor.targetIds()) ids.insert (id);
     audioProcessor.applyEdit ([&] (cantor::NoteList& notes)
     {
         for (auto& n : notes)
-            if (ids.count (n.id) > 0)
+            if (std::find (ids.begin(), ids.end(), n.id) != ids.end())
                 n.pitchShift = cantor::NoteOps::centreCorrectionShift (n, strength, audioProcessor.getScale());
         return true;
     });
@@ -175,17 +170,20 @@ void CantorAudioProcessorEditor::showCorrectMenu()
     if (some)
         menu.addItem (correctAll, "Correct all notes at the Strength set", any);
     menu.addItem (original, "Back to the sung pitch (" + what + ")", any);
+    // The notes the menu names, whatever happens to the selection while it is open.
+    std::vector<uint32_t> everything;
+    for (const auto& n : audioProcessor.getNotes()) everything.push_back (n.id);
+    const auto ids = noteEditor.targetIds();
     const juce::Component::SafePointer<CantorAudioProcessorEditor> safe { this };
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (correctMenuButton), [safe] (int choice)
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (correctMenuButton), [safe, ids, everything] (int choice)
     {
         if (safe == nullptr) return;
-        if (choice == correctAll) safe->correctNotes (true, safe->correctStrength.getValue() / 100.0);
-        if (choice == gentle) safe->correctNotes (false, 0.5);
-        if (choice == medium) safe->correctNotes (false, 0.75);
-        if (choice == full) safe->correctNotes (false, 1.0);
+        if (choice == correctAll) safe->correctNotes (everything, safe->correctStrength.getValue() / 100.0);
+        if (choice == gentle) safe->correctNotes (ids, 0.5);
+        if (choice == medium) safe->correctNotes (ids, 0.75);
+        if (choice == full) safe->correctNotes (ids, 1.0);
         if (choice == original)
         {
-            const auto ids = safe->noteEditor.targetIds();
             safe->audioProcessor.applyEdit ([&] (cantor::NoteList& notes)
             {
                 for (auto& n : notes)
@@ -391,7 +389,7 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
     syncScaleBoxes();
 
     setupSlider (correctStrength, 0.0, 100.0, 100.0, " %");
-    correctButton.onClick = [this] { correctNotes (false, correctStrength.getValue() / 100.0); };
+    correctButton.onClick = [this] { correctNotes (noteEditor.targetIds(), correctStrength.getValue() / 100.0); };
     correctButton.setTooltip ("Moves the selected notes (or all of them) to the nearest note of the scale, by the Strength below.");
     correctMenuButton.setTooltip ("Correct at a set strength, or go back to the sung pitch.");
     correctMenuButton.onClick = [this] { showCorrectMenu(); };
@@ -456,6 +454,17 @@ CantorAudioProcessorEditor::CantorAudioProcessorEditor (CantorAudioProcessor& p)
 
     statusLabel.setJustificationType (juce::Justification::centredLeft);
     statusLabel.setFont (Theme::font (14.0f));
+
+    // Clicking a control leaves the keyboard with the notes: space, Delete and Cmd+Z keep working.
+    const std::function<void (juce::Component&)> leaveFocus = [&] (juce::Component& c)
+    {
+        c.setMouseClickGrabsKeyboardFocus (false);
+        for (auto* child : c.getChildren()) leaveFocus (*child);
+    };
+    for (auto* c : getChildren())
+        if (c != &noteEditor)
+            leaveFocus (*c);
+    audioProcessor.takeOutputPeak(); // what played before the editor opened
 
     audioProcessor.addChangeListener (this);
     setOpaque (true); // paint() covers everything, so the host window behind is never redrawn
@@ -585,7 +594,13 @@ void CantorAudioProcessorEditor::updateButtons()
         text = message;
     if (const auto warning = audioProcessor.getWarning(); warning.isNotEmpty())
         text = warning; // a recording that may be lost comes before anything else
-    statusLabel.setColour (juce::Label::textColourId, audioProcessor.getWarning().isNotEmpty() ? Theme::warning : Theme::text.withAlpha (0.9f));
+    if (const bool warn = audioProcessor.getWarning().isNotEmpty(); warn != warningShown)
+    {
+        warningShown = warn;
+        repaint (infoIcon);
+    }
+    statusLabel.setTooltip (text); // in full, should it not fit
+    statusLabel.setColour (juce::Label::textColourId, warningShown ? Theme::warning : Theme::text.withAlpha (0.9f));
     statusLabel.setText (text, juce::dontSendNotification);
 }
 
@@ -648,7 +663,7 @@ void CantorAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawText ("Cantor", 68, 0, 110, headerHeight - 2, juce::Justification::centredLeft);
     }
     Theme::drawIcon (g, Theme::Icon::waveform, waveformLabel.getBounds().toFloat().withWidth (17.0f).withSizeKeepingCentre (17.0f, 17.0f).translated (-24.0f, 0.0f), Theme::textDim);
-    Theme::drawIcon (g, Theme::Icon::info, infoIcon.toFloat(), audioProcessor.getWarning().isNotEmpty() ? Theme::warning : Theme::text.withAlpha (0.85f));
+    Theme::drawIcon (g, Theme::Icon::info, infoIcon.toFloat(), warningShown ? Theme::warning : Theme::text.withAlpha (0.85f));
 }
 
 void CantorAudioProcessorEditor::resized()

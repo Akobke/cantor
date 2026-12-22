@@ -21,17 +21,27 @@ struct ChannelPair
     }
 };
 
+/** A recording and its analysis as they are kept inside a project. */
+struct EmbeddedTake
+{
+    juce::MemoryBlock audio, analysis; // 24-bit FLAC; cantor::saveAnalysis
+    juce::String analysisId;
+    juce::int64 length = 0;            // samples: a damaged stream that claims another length is refused
+    double gain = 1.0;                 // audio above full scale is turned down to fit; this undoes it
+};
+
 namespace AudioFiles
 {
     /** Reads a mono or stereo file as it is; more channels are mixed to mono. Empty when unreadable. */
     ChannelPair read (const juce::File& file, double& sampleRateOut);
 
     /** Writes a WAV beside its destination and moves it into place, so a failed write never leaves half a
-        file or damages an existing one. Returns an error, empty on success. */
+        file or damages an existing one. What was
+        written is checked before the move. Returns an error, empty on success. */
     juce::String writeWav (const juce::File& file, const ChannelPair& audio, double sampleRate, int bits);
 
-    /** 24-bit FLAC in memory, for keeping a recording inside the project. Audio above full scale is turned
-        down to fit; `gain` undoes that on decoding. */
-    juce::MemoryBlock encodeFlac (const ChannelPair& audio, double sampleRate, double& gain);
-    ChannelPair decodeFlac (const juce::MemoryBlock& data, double gain, double& sampleRateOut);
+    /** Fills in the audio, length and gain of `out`. */
+    void encodeFlac (const ChannelPair& audio, double sampleRate, EmbeddedTake& out);
+    /** Empty when the data is damaged. */
+    ChannelPair decodeFlac (const EmbeddedTake& in, double& sampleRateOut);
 }

@@ -292,3 +292,8 @@ Goal: the editor looks like the user's reference picture (docs/images/editor.png
 - Smallest window is now 900 x 610.
 - Found on the way: the worker ran at low priority, so on a computer with every core busy a long recording was cut short
   (live view 328 s behind at 20x). Now normal priority: 1.5 s behind under the same load.
+- QA of sprints 8 and 9 (reject, then fixed; 1 P1, 7 P2, 9 P3): a freed take read by the playhead when a take was replaced;
+  an edit lost when a bounce changed the sample rate; a project file could write outside the recordings folder; a disk that
+  filled up at the last moment was reported as saved; the embedded copy was ignored beside a damaged file; Fit stopped at
+  90 s; full repaints were slow (whole 4-minute song: 325 ms, now 29); buttons took the keyboard from the notes. All fixed,
+  with QA's 27 probes kept as `qa_audit2`. Left as it is: an offline render's wait for an analysis cannot be cancelled.

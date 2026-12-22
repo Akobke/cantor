@@ -140,10 +140,16 @@ jobs:
         run: |
           cmake -B build -G Ninja -DCANTOR_COPY_PLUGIN=OFF "-DCANTOR_SANITIZE=${{ matrix.flags }}" \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-          cmake --build build --target cantor_tests qa_audit --parallel
+          cmake --build build --target cantor_tests qa_audit qa_audit2 --parallel
       - name: Test
         env:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           ./build/cantor_tests
           ./build/qa_audit
+          if [ "${{ matrix.name }}" = thread ]; then
+            # The rest analyses long takes on one thread, ~30x slower here and nothing to find.
+            ./build/qa_audit2 "playback stress" && ./build/qa_audit2 "worker" && ./build/qa_audit2 "ui2"
+          else
+            ./build/qa_audit2
+          fi

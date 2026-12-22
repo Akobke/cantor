@@ -77,12 +77,13 @@ private:
 
     LiveCapture live;
     bool liveShown = false, liveCentrePending = false;
-    const TakeData* takeBeforeLive = nullptr;
+    std::shared_ptr<const TakeData> takeBeforeLive;
     double liveEndedAt = 0.0; // ms counter when recording stopped; 0 while recording
     double savedViewStart = 0.0;
 
     CantorAudioProcessor& processor;
-    const TakeData* shownTake = nullptr;
+    // Held: the processor may replace its take before the message that tells us so.
+    std::shared_ptr<const TakeData> shownTake;
     std::vector<float> offsets; // edited - original pitch per analysis frame
     cantor::TimeMap timeMap;    // source -> output time (curves are drawn where they sound)
 

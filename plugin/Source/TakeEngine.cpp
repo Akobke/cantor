@@ -386,22 +386,21 @@ void TakeEngine::run()
             if (! job.loadFile->existsAsFile()) // same recording, different user folder
                 if (const auto here = takesFolder().getChildFile (job.loadFile->getFileName()); here.existsAsFile())
                     job.loadFile = here;
-            const bool found = job.loadFile->existsAsFile();
             auto audio = AudioFiles::read (*job.loadFile, fileRate);
-            if (audio.empty() && ! found && job.loadEmbedded != nullptr)
+            if (audio.empty() && job.loadEmbedded != nullptr)
             {
-                // The project came from elsewhere: put the recording it carries into this computer's folder.
-                audio = AudioFiles::decodeFlac (job.loadEmbedded->audio, job.loadEmbedded->gain, fileRate);
-                job.loadFile = takesFolder().getChildFile (job.loadFile->getFileName());
+                // The project came from elsewhere, or its file is damaged: put the recording it carries into this
+                // computer's folder (beside a damaged file, never over it).
+                audio = AudioFiles::decodeFlac (*job.loadEmbedded, fileRate);
                 if (! audio.empty())
                 {
+                    const auto here = takesFolder().getChildFile (job.loadFile->getFileName());
+                    job.loadFile = here.exists() ? takesFolder().getChildFile (juce::Uuid().toString() + ".wav") : here;
                     save (*job.loadFile, audio, fileRate);
-                    if (! job.loadEmbedded->analysis.isEmpty())
-                        analysisFile (*job.loadFile, job.loadAnalysis).replaceWithData (job.loadEmbedded->analysis.getData(), job.loadEmbedded->analysis.getSize());
                 }
             }
             if (! audio.empty())
-                markUsed (*job.loadFile);
+                markUsed (*job.loadFile, job.loadAnalysis);
             if (audio.empty())
             {
                 setStatus ("Could not read " + job.loadFile->getFileName());
@@ -424,7 +423,7 @@ void TakeEngine::run()
 
                 auto file = job.loadPersist ? takesFolder().getChildFile (juce::Uuid().toString() + ".wav") : *job.loadFile;
                 setSource (std::move (audio), rate, (int64_t) std::llround ((double) job.loadTimelineStart * ratio), file,
-                           std::move (job.loadNotes), job.loadPersist, {}, false, job.loadAnalysis);
+                           std::move (job.loadNotes), job.loadPersist, {}, false, job.loadAnalysis, job.loadEmbedded.get());
             }
         };
         const bool loadIsNewer = job.loadFile && (! job.finishCaptureAt || job.loadGeneration > job.captureGeneration);
@@ -433,12 +432,19 @@ void TakeEngine::run()
         if (job.finishCaptureAt && ! loadIsNewer) finishCapture();
 
         if (job.conform && ! job.loadFile && ! job.finishCaptureAt)
-            conformToRate();
+            conformToRate (job.render && job.renderTake == take ? *job.render : lastNotes); // with an edit made just before
         // After any load or recording too: a take that is not analysed with the current source (a load that failed,
         // a switch in the same tick as a load) is analysed again. reanalyse() does nothing when it already matches.
         if (job.reanalyse)
             reanalyse();
 
+        // An edit made on the same take before it was converted to this rate.
+        if (job.render && take != nullptr && job.renderTake != nullptr && job.renderTake != take && job.renderTake->id == take->id
+            && job.renderTake->source == take->source && std::abs (job.renderTake->sampleRate - take->sampleRate) > 1e-6)
+        {
+            job.render = scaleNotes (std::move (*job.render), take->sampleRate / job.renderTake->sampleRate);
+            job.renderTake = take;
+        }
         if (job.render && take != nullptr && job.renderTake == take)
         {
             // Let rapid edits (dragging) coalesce into one render.
@@ -461,7 +467,7 @@ void TakeEngine::run()
     }
 }
 
-void TakeEngine::conformToRate()
+void TakeEngine::conformToRate (const cantor::NoteList& notes)
 {
     const double rate = sampleRate.load();
     if (take == nullptr || std::abs (take->sampleRate - rate) < 1e-6)
@@ -479,7 +485,7 @@ void TakeEngine::conformToRate()
     reanalysing = newSource;
     setSource (std::move (audio), rate,
                (int64_t) std::llround ((double) take->timelineStart * ratio), take->file,
-               newSource ? std::nullopt : std::optional<cantor::NoteList> (scaleNotes (lastNotes, ratio)), false, take->id);
+               newSource ? std::nullopt : std::optional<cantor::NoteList> (scaleNotes (notes, ratio)), false, take->id);
     reanalysing = false;
 }
 
@@ -592,7 +598,7 @@ ChannelPair TakeEngine::channelsOf (const TakeData& t) const
 
 void TakeEngine::setSource (ChannelPair audio, double rate, int64_t timelineStart, juce::File file,
                             std::optional<cantor::NoteList> notes, bool persist, std::optional<juce::Uuid> convertedFrom, bool recorded,
-                            const juce::String& savedAnalysis)
+                            const juce::String& savedAnalysis, const EmbeddedTake* embedded)
 {
     busy.store (true);
     setStatus ("Analysing...");
@@ -623,7 +629,7 @@ void TakeEngine::setSource (ChannelPair audio, double rate, int64_t timelineStar
     // did even if detection has changed since.
     const cantor::AnalysisKey key { rate, (int64_t) data->audio.size(), data->source };
     std::optional<cantor::Analysis> saved;
-    if (notes && savedAnalysis.isNotEmpty())
+    if (notes && isAnalysisId (savedAnalysis))
     {
         juce::MemoryBlock bytes;
         if (analysisFile (file, savedAnalysis).loadFileAsData (bytes))
@@ -636,13 +642,16 @@ void TakeEngine::setSource (ChannelPair audio, double rate, int64_t timelineStar
     }
     else
     {
-        data->analysis = cantor::analyse (data->audio.data(), (int64_t) data->audio.size(), rate, data->source, &stopping);
+        if (notes && embedded != nullptr)
+            saved = cantor::loadAnalysis (embedded->analysis.getData(), embedded->analysis.getSize(), key);
+        data->analysis = saved ? std::move (*saved)
+                               : cantor::analyse (data->audio.data(), (int64_t) data->audio.size(), rate, data->source, &stopping);
         if (stopping.load())
             return; // unfinished: the plug-in is closing (a recording is on disk already)
         const auto bytes = cantor::saveAnalysis (data->analysis, key);
         const juce::String id (cantor::analysisId (bytes));
         const auto target = analysisFile (file, id);
-        if (target.getParentDirectory().createDirectory() && (target.existsAsFile() || target.replaceWithData (bytes.data(), bytes.size())))
+        if (target.getParentDirectory().createDirectory() && target.replaceWithData (bytes.data(), bytes.size())) // also over a damaged one
             data->analysisId = id;
     }
 
@@ -736,10 +745,10 @@ void TakeEngine::retrySaving()
     {
         const auto error = AudioFiles::writeWav (u.file, u.audio, u.sampleRate, 32);
         std::lock_guard<std::mutex> l (unsavedLock);
-        saveError = error;
         if (error.isNotEmpty())
-            return;
-        unsaved.erase (std::find_if (unsaved.begin(), unsaved.end(), [&] (const Unsaved& o) { return o.file == u.file; }));
+            saveError = error; // the others are still tried
+        else
+            unsaved.erase (std::find_if (unsaved.begin(), unsaved.end(), [&] (const Unsaved& o) { return o.file == u.file; }));
     }
 }
 
@@ -755,17 +764,23 @@ bool TakeEngine::isUnsaved (const juce::File& file) const
     return std::any_of (unsaved.begin(), unsaved.end(), [&] (const Unsaved& u) { return u.file == file; });
 }
 
-juce::File TakeEngine::analysisFile (const juce::File& takeFile, const juce::String& id)
+bool TakeEngine::isAnalysisId (const juce::String& id)
 {
-    return takesFolder().getChildFile (takeFile.getFileNameWithoutExtension() + "." + id + ".analysis");
+    return id.length() == 16 && id.containsOnly ("0123456789abcdef"); // it comes from project files and names a file
 }
 
-void TakeEngine::markUsed (const juce::File& takeFile)
+juce::File TakeEngine::analysisFile (const juce::File& takeFile, const juce::String& id)
+{
+    return isAnalysisId (id) ? takesFolder().getChildFile (takeFile.getFileNameWithoutExtension() + "." + id + ".analysis") : juce::File();
+}
+
+void TakeEngine::markUsed (const juce::File& takeFile, const juce::String& analysisId)
 {
     // Only our own copies: a user's file keeps its date.
     const auto now = juce::Time::getCurrentTime();
-    if (takeFile.isAChildOf (takesFolder()) && (now - takeFile.getLastModificationTime()).inHours() > 12.0)
-        takeFile.setLastModificationTime (now);
+    for (const auto& f : { takeFile, analysisFile (takeFile, analysisId) })
+        if (f.isAChildOf (takesFolder()) && f.existsAsFile() && (now - f.getLastModificationTime()).inHours() > 12.0)
+            f.setLastModificationTime (now);
 }
 
 juce::Array<juce::File> TakeEngine::unusedFiles (int days)

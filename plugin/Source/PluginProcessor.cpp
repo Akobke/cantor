@@ -631,10 +631,8 @@ void CantorAudioProcessor::setPreviewPlaying (bool shouldPlay)
     sendChangeMessage();
 }
 
-void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+void CantorAudioProcessor::writeSettings (juce::ValueTree& state) const
 {
-    juce::ValueTree state ("CantorState");
-    state.setProperty ("version", stateVersion, nullptr);
     const auto scale = getScale();
     state.setProperty ("scaleType", (int) scale.type, nullptr);
     state.setProperty ("scaleRoot", scale.root, nullptr);
@@ -643,6 +641,13 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("soundSource", getSoundSource() == cantor::SoundSource::whistle ? "whistle" : "voice", nullptr);
     state.setProperty ("midiInstrument", getMidiInstrument() == cantor::MidiInstrument::bass ? "bass" : "asSung", nullptr);
     state.setProperty ("keepAudio", keepAudio.load(), nullptr);
+}
+
+void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    juce::ValueTree state ("CantorState");
+    state.setProperty ("version", stateVersion, nullptr);
+    writeSettings (state);
 
     // Encoding the recording takes a while: before the lock.
     std::shared_ptr<const TakeData> shown;
@@ -658,7 +663,7 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     const juce::ScopedLock l (stateLock);
     if (restored.isValid())
     {
-        for (const char* name : { "takeFile", "timelineStart", "sampleRate", "analysis", "audio", "audioGain", "analysisData" })
+        for (const char* name : { "takeFile", "timelineStart", "sampleRate", "analysis", "audio", "audioGain", "audioLength", "analysisData" })
             if (restored.hasProperty (name))
                 state.setProperty (name, restored[name], nullptr);
         state.appendChild (restored.getChildWithName ("Notes").createCopy(), nullptr);
@@ -674,9 +679,11 @@ void CantorAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
         {
             state.setProperty ("audio", copy->audio, nullptr);
             state.setProperty ("audioGain", copy->gain, nullptr);
+            state.setProperty ("audioLength", copy->length, nullptr);
+            state.setProperty ("analysis", copy->analysisId, nullptr);
             state.setProperty ("analysisData", copy->analysis, nullptr);
         }
-        TakeEngine::markUsed (take->file);
+        TakeEngine::markUsed (take->file, take->analysisId);
         state.appendChild (notesToTree (notes), nullptr);
     }
 
@@ -711,6 +718,7 @@ bool CantorAudioProcessor::locateRecording (const juce::File& file)
             return false;
         state = restored.createCopy();
     }
+    writeSettings (state); // as they are now: they may have been changed since the project was opened
     state.setProperty ("takeFile", file.getFullPathName(), nullptr);
     restoreState (state);
     return true;
@@ -728,9 +736,10 @@ std::shared_ptr<const EmbeddedTake> CantorAudioProcessor::embeddedCopy (const Ta
     if (embedded == nullptr || embeddedFrom.lock().get() != &t)
     {
         auto e = std::make_shared<EmbeddedTake>();
-        e->audio = AudioFiles::encodeFlac (t.isStereo() ? ChannelPair { t.left, t.right } : ChannelPair { t.audio, {} }, t.sampleRate, e->gain);
+        AudioFiles::encodeFlac (t.isStereo() ? ChannelPair { t.left, t.right } : ChannelPair { t.audio, {} }, t.sampleRate, *e);
         const auto bytes = cantor::saveAnalysis (t.analysis, { t.sampleRate, (int64_t) t.audio.size(), t.source });
         e->analysis = juce::MemoryBlock (bytes.data(), bytes.size());
+        e->analysisId = juce::String (cantor::analysisId (bytes));
         embedded = e;
         embeddedFrom = t.shared_from_this();
     }
@@ -769,6 +778,7 @@ void CantorAudioProcessor::restoreState (const juce::ValueTree& state)
         copy = std::make_shared<EmbeddedTake>();
         copy->audio = *audio;
         copy->gain = state.getProperty ("audioGain", 1.0);
+        copy->length = (juce::int64) state["audioLength"];
         if (const auto* analysis = state["analysisData"].getBinaryData(); analysis != nullptr)
             copy->analysis = *analysis;
     }

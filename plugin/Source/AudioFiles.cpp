@@ -67,15 +67,21 @@ juce::String AudioFiles::writeWav (const juce::File& file, const ChannelPair& au
             temp.deleteFile();
             return "cannot write a WAV at " + juce::String (sampleRate) + " Hz";
         }
-        stream.release(); // owned by the writer now
-        if (! writeAll (*writer, audio) || ! writer->flush())
+        const auto& output = *stream.release(); // owned by the writer now
+        if (! writeAll (*writer, audio) || ! writer->flush() || output.getStatus().failed())
         {
             writer.reset();
             temp.deleteFile();
             return "the disk refused the write (full?)";
         }
     }
-    if (! temp.moveFileTo (file))
+    // The last buffer is written on closing, where nobody reports an error: a full disk shows in the size.
+    if (temp.getSize() < (juce::int64) audio.size() * (audio.isStereo() ? 2 : 1) * bits / 8 + 44)
+    {
+        temp.deleteFile();
+        return "the disk refused the write (full?)";
+    }
+    if (! temp.replaceFileIn (file)) // a rename: the old file is there until the new one is
     {
         temp.deleteFile();
         return "cannot replace " + file.getFileName() + " (open in another program?)";
@@ -83,41 +89,47 @@ juce::String AudioFiles::writeWav (const juce::File& file, const ChannelPair& au
     return {};
 }
 
-juce::MemoryBlock AudioFiles::encodeFlac (const ChannelPair& audio, double sampleRate, double& gain)
+void AudioFiles::encodeFlac (const ChannelPair& audio, double sampleRate, EmbeddedTake& out)
 {
     float peak = 0.0f;
     for (const auto* channel : { &audio.left, &audio.right })
         for (const float v : *channel)
             peak = std::max (peak, std::abs (v));
-    gain = peak > 0.999f ? (double) peak / 0.999 : 1.0;
+    out.gain = peak > 0.999f ? (double) peak / 0.999 : 1.0;
+    out.length = (juce::int64) audio.size();
+    out.audio.reset();
     auto scaled = audio;
-    if (gain != 1.0)
+    if (out.gain > 1.0)
         for (auto* channel : { &scaled.left, &scaled.right })
-            juce::FloatVectorOperations::multiply (channel->data(), (float) (1.0 / gain), (int) channel->size());
+            juce::FloatVectorOperations::multiply (channel->data(), (float) (1.0 / out.gain), (int) channel->size());
 
-    juce::MemoryBlock data;
     juce::FlacAudioFormat flac;
-    auto stream = std::make_unique<juce::MemoryOutputStream> (data, false);
+    auto stream = std::make_unique<juce::MemoryOutputStream> (out.audio, false);
     std::unique_ptr<juce::AudioFormatWriter> writer (flac.createWriterFor (stream.get(), sampleRate, audio.isStereo() ? 2u : 1u, 24, {}, 5));
     if (writer == nullptr)
-        return {};
+        return;
     stream.release();
     const bool ok = writeAll (*writer, scaled);
     writer.reset(); // finishes the stream
-    return ok ? data : juce::MemoryBlock();
+    if (! ok)
+        out.audio.reset();
 }
 
-ChannelPair AudioFiles::decodeFlac (const juce::MemoryBlock& data, double gain, double& sampleRateOut)
+ChannelPair AudioFiles::decodeFlac (const EmbeddedTake& in, double& sampleRateOut)
 {
-    if (data.isEmpty())
+    // Everything here comes from a project file, so nothing in it is trusted. Even silence takes FLAC a byte
+    // for every few hundred samples.
+    if (in.audio.isEmpty() || in.length <= 0 || in.length / 1000 > (juce::int64) in.audio.getSize())
         return {};
     juce::FlacAudioFormat flac;
-    std::unique_ptr<juce::AudioFormatReader> reader (flac.createReaderFor (new juce::MemoryInputStream (data, false), true));
-    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+    std::unique_ptr<juce::AudioFormatReader> reader (flac.createReaderFor (new juce::MemoryInputStream (in.audio, false), true));
+    if (reader == nullptr || reader->lengthInSamples != in.length || reader->numChannels < 1 || reader->numChannels > 2
+        || ! (reader->sampleRate >= 1000.0 && reader->sampleRate <= 1.0e6))
         return {};
     sampleRateOut = reader->sampleRate;
     auto out = readAll (*reader);
-    if (gain != 1.0)
+    const double gain = in.gain >= 1.0 && in.gain <= 1000.0 ? in.gain : 1.0; // also refuses NaN
+    if (gain > 1.0)
         for (auto* channel : { &out.left, &out.right })
             juce::FloatVectorOperations::multiply (channel->data(), (float) gain, (int) channel->size());
     return out;

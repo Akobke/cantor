@@ -16,6 +16,8 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    /** Keys that no control uses go to the notes, wherever the focus is. */
+    bool keyPressed (const juce::KeyPress& key) override { return noteEditor.keyPressed (key); }
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int, int) override;
@@ -56,13 +58,14 @@ private:
     juce::TextButton correctMenuButton { "Correct Pitch" }, settingsButton { "Settings" };
     void showCorrectMenu();
     void showSettingsMenu();
-    /** Corrects the given notes (all when `all`) at `strength` 0..1, as one undo step. */
-    void correctNotes (bool all, double strength);
+    /** Corrects the given notes at `strength` 0..1, as one undo step. */
+    void correctNotes (const std::vector<uint32_t>& ids, double strength);
     juce::ToggleButton waveformSwitch;
     juce::TextButton zoomOutButton { "Zoom out" }, zoomInButton { "Zoom in" }, fitButton { "Fit" };
     Theme::LevelMeter meter;
     std::vector<int> dividers; // y of the sidebar's lines
     juce::Rectangle<int> infoIcon;
+    bool warningShown = false;
     juce::ComboBox keyBox, scaleBox;
     juce::Slider correctStrength, driftSlider, modulationSlider;
     juce::Label keyLabel { {}, "Key" }, scaleLabel { {}, "Scale" }, strengthLabel { {}, "Strength" }, driftLabel { {}, "Drift Corr." }, modulationLabel { {}, "Modulation" },
