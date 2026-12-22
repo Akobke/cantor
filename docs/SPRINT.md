@@ -303,3 +303,6 @@ Goal: the editor looks like the user's reference picture (docs/images/editor.png
   notes of the other sound source are dropped while a recording is missing; keys typed in a value box stay there.
   Probes kept as `qa_audit3`.
 - QA round 3: accept. One P3, fixed: switching the source while a recording is missing no longer discards the saved edits.
+- CI on macOS once ended 1 of 40 random edit / rate-change rounds with other audio than the notes shown. 960 rounds under full
+  load here did not repeat it. Hardened one ordering that could cause it (an old edit converted in one step instead of two,
+  a sample off): after a conversion the notes shown are always sent to the worker. The cause of the CI failure is not proven.

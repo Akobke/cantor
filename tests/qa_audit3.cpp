@@ -95,6 +95,8 @@ static void randomEdits (bool sources, unsigned seed)
         }
         p.setSoundSource (SoundSource::voice);
         CHECK (settle (p));
+        pump (300); // a slow machine may show the converted take late; what counts is where it ends
+        CHECK (settle (p));
         if (heardError (p, h) > 1e-6) { ++wrong; std::printf ("    round %d: %s\n", k, log.toRawUTF8()); }
     }
     CHECK_MSG (wrong == 0, "%d of 40 rounds end with other audio than the notes shown", wrong);

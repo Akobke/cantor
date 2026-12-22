@@ -462,8 +462,9 @@ void CantorAudioProcessor::timerCallback()
                 convert (*gestureStart);
             take = result->take;
             ++takeSerial;
-            if (notes != result->notes)
-                engine.requestRender (notes, take);
+            // Always, also when they look the same: an edit from before the conversion may still be on its way to
+            // the worker, and the last word must be the notes shown. Costs nothing when nothing changed.
+            engine.requestRender (notes, take);
         }
         else
         {
